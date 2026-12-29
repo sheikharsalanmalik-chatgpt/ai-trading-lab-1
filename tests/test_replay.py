@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from atl_replay.engine import Candle, validate_candles
+from atl_replay.engine import Candle
 from atl_replay.ledger import canonical_event_json
 from atl_replay.manifest import build_manifest
 from atl_replay.replay import build_symbol_event_ledger, run_cohort_replay
@@ -33,6 +33,26 @@ def make_signal(one_h, four_h, i, j):
         entry_index_1h=i+1,
         entry_time_ms=one_h[i+1].open_time,
         breakout_level=None,
+    )
+
+
+def manifest(symbol, interval, rows, interval_ms, end_ms, *, complete=True):
+    if interval == "1h":
+        artifact = (("test-1h.zip", "a" * 64),)
+    else:
+        artifact = (("test-4h.zip", "b" * 64),)
+    if not complete:
+        rows = rows[1:]
+    return build_manifest(
+        symbol=symbol,
+        interval=interval,
+        source="Binance Vision test archive",
+        retrieved_at_utc="2026-12-30T00:00:00Z",
+        rows=rows,
+        interval_ms=interval_ms,
+        requested_start_time_ms=0,
+        requested_end_time_ms=end_ms,
+        source_artifact_hashes=artifact,
     )
 
 
@@ -78,23 +98,11 @@ class ReplayOrchestrationTests(unittest.TestCase):
         for symbol in ("BTCUSDT", "ETHUSDT", "TESTUSDT"):
             datasets[(symbol, "1h")] = (
                 one_h,
-                build_manifest(
-                    symbol=symbol, interval="1h", source="Binance Vision test archive",
-                    retrieved_at_utc="2026-12-30T00:00:00Z",
-                    rows=one_h, interval_ms=H1,
-                    requested_start_time_ms=0, requested_end_time_ms=250*H1,
-                    source_artifact_hashes=(("test-1h.zip", "a".repeat(64)),)
-                ),
+                manifest(symbol, "1h", one_h, H1, 250*H1),
             )
             datasets[(symbol, "4h")] = (
                 four_h,
-                build_manifest(
-                    symbol=symbol, interval="4h", source="test",
-                    retrieved_at_utc="2026-12-30T00:00:00Z",
-                    rows=four_h, interval_ms=H4,
-                    requested_start_time_ms=0, requested_end_time_ms=65*H4,
-                    source_artifact_hashes=(("test-4h.zip", "b".repeat(64)),)
-                ),
+                manifest(symbol, "4h", four_h, H4, 65*H4),
             )
         result = run_cohort_replay(
             datasets,
@@ -112,24 +120,15 @@ class ReplayOrchestrationTests(unittest.TestCase):
         one_h, four_h = history()
         datasets = {}
         for symbol in ("BTCUSDT", "ETHUSDT", "TESTUSDT"):
-            rows = one_h[1:] if symbol == "TESTUSDT" else one_h
+            is_incomplete = symbol == "TESTUSDT"
+            one_rows = one_h[1:] if is_incomplete else one_h
             datasets[(symbol, "1h")] = (
-                rows,
-                build_manifest(
-                    symbol=symbol, interval="1h", source="test",
-                    retrieved_at_utc="2026-12-30T00:00:00Z",
-                    rows=rows, interval_ms=H1,
-                    requested_start_time_ms=0, requested_end_time_ms=250*H1,
-                ),
+                one_rows,
+                manifest(symbol, "1h", one_h, H1, 250*H1, complete=not is_incomplete),
             )
             datasets[(symbol, "4h")] = (
                 four_h,
-                build_manifest(
-                    symbol=symbol, interval="4h", source="test",
-                    retrieved_at_utc="2026-12-30T00:00:00Z",
-                    rows=four_h, interval_ms=H4,
-                    requested_start_time_ms=0, requested_end_time_ms=65*H4,
-                ),
+                manifest(symbol, "4h", four_h, H4, 65*H4),
             )
         result = run_cohort_replay(
             datasets,
