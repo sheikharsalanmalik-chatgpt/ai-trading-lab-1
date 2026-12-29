@@ -26,12 +26,12 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 
 - Full 27-symbol Binance Vision history for the approved interval, with sufficient pre-roll and post-window exit coverage. The manual runner is implemented, but no complete cohort dataset or dataset manifest set has yet been produced.
 - Ten completed family/horizon replay variants over all 27 symbols, including retained accepted, rejected, closed and maturity-pending events.
-- Independent result summaries and validation of 30/40/60 bps round-trip cost scenarios, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event clustering.
+- Data-derived result summaries for all 30 family/horizon/cost combinations, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event clustering. The reporting code is implemented; no full-cohort outputs have yet been generated or validated.
 - Reconciliation of independent event-level results against the immutable frozen aggregate records. Do not force-match or overwrite historical results.
 - Approved rolling chronological walk-forward validation (12 months of 1h and 4h history; rolling 6-month development / 1-month validation / 1-month test windows, advancing monthly).
 - Historical point-in-time universe and delisted-asset survivorship controls. The fixed 27-symbol cohort alone is not survivorship-bias correction.
 - Portfolio maximum drawdown and concentration under the approved simulation-only 3% planned risk per position / maximum 2 concurrent positions / 6% combined planned risk policy. The $500 accounting record is not assumed to be the risk-policy equity base.
-- Final 14-day maturity: the controlling data boundary is 2026-12-31 08:00 UTC. Until that boundary and required exit candles are available, affected swing events must remain MATURITY_PENDING.
+- Final 14-day maturity: the last eligible synchronized signal close is 2026-12-17 08:00 UTC and its maximum-hold deadline is 2026-12-31 08:00 UTC. The execution convention exits at the close of the first completed 1h candle at or after that deadline, so the required 1h history includes the candle closing at 09:00 UTC; the 4h history ends at its last completed 08:00 UTC boundary. Binance Vision daily archive availability is the additional retrieval dependency. Affected swing events remain MATURITY_PENDING until their required exit candles are present.
 - Independent review of signal timestamp alignment, breakout retest behavior and end-to-end cohort replay outputs. Component tests passing do not validate performance.
 
 ## Frozen scope and guardrails
