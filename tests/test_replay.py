@@ -79,10 +79,11 @@ class ReplayOrchestrationTests(unittest.TestCase):
             datasets[(symbol, "1h")] = (
                 one_h,
                 build_manifest(
-                    symbol=symbol, interval="1h", source="test",
+                    symbol=symbol, interval="1h", source="Binance Vision test archive",
                     retrieved_at_utc="2026-12-30T00:00:00Z",
                     rows=one_h, interval_ms=H1,
                     requested_start_time_ms=0, requested_end_time_ms=250*H1,
+                    source_artifact_hashes=(("test-1h.zip", "a".repeat(64)),)
                 ),
             )
             datasets[(symbol, "4h")] = (
@@ -92,6 +93,7 @@ class ReplayOrchestrationTests(unittest.TestCase):
                     retrieved_at_utc="2026-12-30T00:00:00Z",
                     rows=four_h, interval_ms=H4,
                     requested_start_time_ms=0, requested_end_time_ms=65*H4,
+                    source_artifact_hashes=(("test-4h.zip", "b".repeat(64)),)
                 ),
             )
         result = run_cohort_replay(
