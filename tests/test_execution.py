@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from atl_replay.engine import Candle
-from atl_replay.execution import simulate_family_trade
+from atl_replay.execution import apply_entry_cooldown, simulate_family_trade
 
 
 H1 = 3_600_000
@@ -75,6 +75,22 @@ class ExecutionTests(unittest.TestCase):
         one_h, four_h = make_history(n1=210)
         result = self.run_trade(one_h, four_h, horizon=336)
         self.assertEqual(result["status"], "MATURITY_PENDING")
+
+
+    def test_cooldown_rejects_repeated_same_family_within_24h(self):
+        a = SimpleNamespace(symbol="AAAUSDT", family="Momentum", entry_time_ms=0, signal_time_ms=0)
+        b = SimpleNamespace(symbol="AAAUSDT", family="Momentum", entry_time_ms=86_399_999, signal_time_ms=1)
+        c = SimpleNamespace(symbol="AAAUSDT", family="Momentum", entry_time_ms=86_400_000, signal_time_ms=2)
+        decisions = apply_entry_cooldown([a, b, c])
+        self.assertEqual([x["status"] for x in decisions], ["ACCEPTED", "COOLDOWN_REJECTED", "ACCEPTED"])
+
+    def test_cooldown_is_independent_by_family_and_symbol(self):
+        signals = [
+            SimpleNamespace(symbol="AAAUSDT", family="Momentum", entry_time_ms=0, signal_time_ms=0),
+            SimpleNamespace(symbol="AAAUSDT", family="Trend", entry_time_ms=1, signal_time_ms=1),
+            SimpleNamespace(symbol="BBBUSDT", family="Momentum", entry_time_ms=2, signal_time_ms=2),
+        ]
+        self.assertTrue(all(x["status"] == "ACCEPTED" for x in apply_entry_cooldown(signals)))
 
 
 if __name__ == "__main__":
