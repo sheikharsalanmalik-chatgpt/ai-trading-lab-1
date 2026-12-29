@@ -172,7 +172,14 @@ def fetch_vision_history(
             f"{BASE_URL}/monthly/klines/{symbol}/{interval}/"
             f"{symbol}-{interval}-{current_month:%Y-%m}.zip"
         )
-        use_monthly = month_end_ms <= end_ms
+        # Prefer a completed monthly archive whenever the calendar month has
+        # ended by retrieval time, even when the replay cutoff is mid-month.
+        # This keeps partial-month historical cutoffs compact after month-end.
+        retrieved_at = datetime.fromisoformat(
+            retrieved_at_utc.replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+        retrieval_time_ms = int(retrieved_at.timestamp() * 1000)
+        use_monthly = month_end_ms <= retrieval_time_ms
         monthly_result = fetch_vision_archive(monthly_url, archive_fetcher=archive_fetcher) if use_monthly else None
 
         if monthly_result is not None:
