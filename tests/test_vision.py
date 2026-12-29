@@ -3,7 +3,7 @@ import io
 import unittest
 import zipfile
 
-from atl_replay.vision import fetch_vision_archive, fetch_vision_history
+from atl_replay.vision import _aligned_end_ms, fetch_vision_archive, fetch_vision_history
 
 
 OPEN_US = 1_735_689_600_000_000
@@ -24,6 +24,11 @@ def zip_payload():
 
 
 class VisionArchiveTests(unittest.TestCase):
+    def test_cohort_end_is_aligned_per_interval_to_last_completed_candle(self):
+        end_ms = 9 * 3_600_000
+        self.assertEqual(_aligned_end_ms(end_ms, 3_600_000), 9 * 3_600_000)
+        self.assertEqual(_aligned_end_ms(end_ms, 4 * 3_600_000), 8 * 3_600_000)
+
     def test_archive_checksum_and_microsecond_timestamp_normalization(self):
         payload = zip_payload()
         checksum = hashlib.sha256(payload).hexdigest().encode()
