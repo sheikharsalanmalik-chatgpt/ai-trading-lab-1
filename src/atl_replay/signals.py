@@ -133,7 +133,7 @@ def generate_signals(
                 btc_atr14,
             )[0] not in (None, "Bear")
         ):
-            out.append(_make_signal("Momentum + Volume Expansion", symbol, one_h, i, j))
+            out.append(_make_signal("Momentum + Volume Expansion", symbol, one_h, four_h, i, j))
 
         crossed_50 = (
             i > 0 and rsi_1[i-1] is not None and rsi_1[i] is not None
@@ -144,7 +144,7 @@ def generate_signals(
             and c1.close > e20_1[i] and c1.close > e50_1[i]
             and c4.close > e20_4[j] and crossed_50
         ):
-            out.append(_make_signal("Trend Reversal", symbol, one_h, i, j))
+            out.append(_make_signal("Trend Reversal", symbol, one_h, four_h, i, j))
 
         touched = False
         for k in range(max(0, i-6), i):
@@ -169,7 +169,7 @@ def generate_signals(
             and touched and c1.close > e20_1[i]
             and prev_three_high is not None and c1.close > prev_three_high
         ):
-            out.append(_make_signal("Pullback Continuation", symbol, one_h, i, j))
+            out.append(_make_signal("Pullback Continuation", symbol, one_h, four_h, i, j))
 
         btc_ret = _relative_return(btc_ratio, j, 20)
         eth_ret = _relative_return(eth_ratio, j, 20)
@@ -180,7 +180,7 @@ def generate_signals(
             and _ratio_above_sma(btc_ratio, j, 50)
             and _ratio_above_sma(eth_ratio, j, 50)
         ):
-            out.append(_make_signal("Market-Relative Strength", symbol, one_h, i, j))
+            out.append(_make_signal("Market-Relative Strength", symbol, one_h, four_h, i, j))
 
         if c1.close > prior_1h_high and c4.close > prior_4h_high:
             setups.append((i, j, prior_1h_high))
@@ -193,9 +193,16 @@ def generate_signals(
             if candle.low <= level and candle.close > level:
                 entry_i = retest_i + 1
                 if entry_i < len(one_h):
+                    completed_4h = [
+                        k for k, bar in enumerate(four_h)
+                        if bar.close_time <= candle.close_time
+                    ]
+                    if not completed_4h:
+                        break
+                    retest_j = completed_4h[-1]
                     out.append(Signal(
-                        "Breakout Confirmation", symbol, candle.close_time,
-                        retest_i, break_j, entry_i, one_h[entry_i].open_time, level
+                        "Breakout Confirmation", symbol, candle.open_time,
+                        retest_i, retest_j, entry_i, one_h[entry_i].open_time, level
                     ))
                 break
 
@@ -205,6 +212,7 @@ def generate_signals(
     return sorted(unique.values(), key=lambda s: (s.signal_time_ms, s.family))
 
 
-def _make_signal(family, symbol, one_h, i, j):
+def _make_signal(family, symbol, one_h, four_h, i, j):
     entry_i = i + 1
-    return Signal(family, symbol, one_h[i].close_time, i, j, entry_i, one_h[entry_i].open_time)
+    # The common 1h/4h close is identified by the 4h candle-open timestamp.
+    return Signal(family, symbol, four_h[j].open_time, i, j, entry_i, one_h[entry_i].open_time)
