@@ -252,6 +252,10 @@ class PolicyAuditEvent:
     data_classes: tuple[str, ...]
     destination: str
     purpose: str
+    retention_class: str
+    external_processor: str | None
+    capability_token_id: str
+    approval_reference: str | None
     policy_version: str
     decision: str
     reason_codes: tuple[str, ...]
@@ -343,6 +347,13 @@ class PolicyEvaluator:
 
         if token.subject_id != request.subject_id or token.agent_role != trusted_role:
             return self._decision(request, DecisionStatus.DENY, "TOKEN_SUBJECT_OR_ROLE_MISMATCH", evaluated_at, trusted_role, warnings)
+        if "EXECUTE" in token.operations or not set(token.operations).issubset(POLICY_OPERATIONS):
+            return self._decision(request, DecisionStatus.DENY, "OVERBROAD_OR_UNKNOWN_CAPABILITY_OPERATION", evaluated_at, trusted_role, warnings)
+        if any("*" in item for item in (
+            *token.source_ids, *token.data_classes, *token.destinations,
+            *token.purposes, *token.retention_classes, *token.external_processors,
+        )) or any("*" in part for scope in token.resource_scopes for part in scope):
+            return self._decision(request, DecisionStatus.DENY, "WILDCARD_CAPABILITY_SCOPE_FORBIDDEN", evaluated_at, trusted_role, warnings)
         secret = self.signing_keys.get(token.key_id)
         if secret is None:
             return self._decision(request, DecisionStatus.DENY, "UNKNOWN_SIGNING_KEY", evaluated_at, trusted_role, warnings)
@@ -510,7 +521,9 @@ class PolicyEnforcer:
 
         decision = prior["decision"]
         if decision.status != DecisionStatus.ALLOW:
-            self._append_audit(request, decision)
+            if not self._append_audit(request, decision):
+                return replace(decision, warnings=decision.warnings + ("AUDIT_PERSISTENCE_FAILED",))
+            prior["audit_written"] = True
             return decision
 
         if not prior["audit_written"]:
@@ -542,6 +555,10 @@ class PolicyEnforcer:
             data_classes=tuple(request.data_classes),
             destination=request.destination,
             purpose=request.purpose,
+            retention_class=request.retention_class,
+            external_processor=request.external_processor,
+            capability_token_id=request.capability_token_id,
+            approval_reference=request.approval_reference,
             policy_version=decision.policy_version,
             decision=decision.status.value,
             reason_codes=decision.reason_codes,
