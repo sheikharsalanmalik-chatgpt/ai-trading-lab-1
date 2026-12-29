@@ -78,6 +78,7 @@ class ReplayOrchestrationTests(unittest.TestCase):
         self.assertEqual(result.raw_signal_count, 2)
         self.assertEqual(result.cooldown_rejected_count, 1)
         self.assertEqual([e.status for e in result.events], ["CLOSED", "REJECTED"])
+        self.assertIsNotNone(result.events[0].r_multiple)
         self.assertEqual(result.events[0].btc_benchmark_return, 0.0)
         self.assertEqual(result.events[0].eth_benchmark_return, 0.0)
         self.assertEqual(result.events[0].signal_context["signal_index_1h"], 199)
