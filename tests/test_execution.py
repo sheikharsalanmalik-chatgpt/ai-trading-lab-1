@@ -26,6 +26,7 @@ def signal():
         signal_index_1h=199,
         entry_index_1h=200,
         signal_index_4h=49,
+        signal_time_ms=49*H4,
         breakout_level=100.0,
     )
 
@@ -36,6 +37,22 @@ class ExecutionTests(unittest.TestCase):
             one_h, four_h, signal(), family=family, horizon_bars=horizon,
             slippage_bps=10, fee_bps_per_side=10,
         )
+
+    def test_breakout_retest_can_be_after_the_synchronized_4h_breakout(self):
+        one_h, four_h = make_history()
+        retest_signal = SimpleNamespace(
+            signal_index_1h=200,
+            entry_index_1h=201,
+            signal_index_4h=49,
+            signal_time_ms=one_h[200].open_time,
+            breakout_level=99.0,
+        )
+        result = simulate_family_trade(
+            one_h, four_h, retest_signal,
+            family="Breakout Confirmation", horizon_bars=24,
+            slippage_bps=10, fee_bps_per_side=10,
+        )
+        self.assertEqual(result["status"], "CLOSED")
 
     def test_entry_gap_over_one_atr_is_rejected(self):
         one_h, four_h = make_history()
