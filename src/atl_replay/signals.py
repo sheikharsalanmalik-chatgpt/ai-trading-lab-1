@@ -87,8 +87,9 @@ def generate_signals(
     four_h, gaps_4h = validate_candles(four_h, 14_400_000)
     btc_four_h, gaps_btc = validate_candles(btc_four_h, 14_400_000)
     eth_four_h, gaps_eth = validate_candles(eth_four_h, 14_400_000)
-    if gaps_1h or gaps_4h or gaps_btc or gaps_eth:
-        raise ValueError("input history contains gaps; split into contiguous segments before signal generation")
+    for interval, gaps in (("1h", gaps_1h), ("4h", gaps_4h), ("BTC 4h", gaps_btc), ("ETH 4h", gaps_eth)):
+        if gaps:
+            raise ValueError(f"{interval} input contains gaps; split into contiguous segments before signal generation")
     if len(one_h) < 60 or len(four_h) < 60:
         return []
 
@@ -99,11 +100,9 @@ def generate_signals(
     rsi_1 = rsi([c.close for c in one_h], 14)
     btc_ratio = _ratio_series(four_h, btc_four_h)
     eth_ratio = _ratio_series(four_h, eth_four_h)
-    h4_by_close = {c.close_time: i for i,c in enumerate(four_h)}
     common = _synchronized(one_h, four_h)
     out: list[Signal] = []
 
-    # Candidate breakout setups for family 5 are evaluated after the initial break.
     setups = []
     for i, j in common:
         if i + 1 >= len(one_h) or j < 50 or e20_1[i] is None or e50_1[i] is None:
@@ -119,7 +118,6 @@ def generate_signals(
         if prior_1h_high is None or prior_4h_high is None:
             continue
 
-        # 1. Momentum + Volume Expansion
         if (
             c4.close > e20_4[j] > e50_4[j]
             and c1.close > e20_1[i] and c1.close > e50_1[i]
@@ -128,7 +126,6 @@ def generate_signals(
         ):
             out.append(_make_signal("Momentum + Volume Expansion", symbol, one_h, i, j))
 
-        # 2. Trend Reversal
         crossed_50 = (
             i > 0 and rsi_1[i-1] is not None and rsi_1[i] is not None
             and rsi_1[i-1] <= 50 < rsi_1[i]
@@ -140,7 +137,6 @@ def generate_signals(
         ):
             out.append(_make_signal("Trend Reversal", symbol, one_h, i, j))
 
-        # 3. Pullback Continuation
         touched = False
         for k in range(max(0, i-6), i):
             if e20_1[k] is None or e50_1[k] is None or not _pullback_touch(one_h[k], e20_1[k], e50_1[k]):
@@ -160,7 +156,6 @@ def generate_signals(
         ):
             out.append(_make_signal("Pullback Continuation", symbol, one_h, i, j))
 
-        # 4. Market-Relative Strength. Liquidity/identity/supply remain external gates.
         btc_ret = _relative_return(btc_ratio, j, 20)
         eth_ret = _relative_return(eth_ratio, j, 20)
         if (
@@ -172,11 +167,9 @@ def generate_signals(
         ):
             out.append(_make_signal("Market-Relative Strength", symbol, one_h, i, j))
 
-        # 5. Breakout Confirmation initial synchronized 20-bar range break.
         if c1.close > prior_1h_high and c4.close > prior_4h_high:
             setups.append((i, j, prior_1h_high))
 
-    # Successful retest must occur within the next 3 completed 1h candles.
     for break_i, break_j, level in setups:
         for retest_i in range(break_i + 1, min(break_i + 4, len(one_h)-1)):
             candle = one_h[retest_i]
@@ -191,7 +184,6 @@ def generate_signals(
                     ))
                 break
 
-    # A family can generate at most one event per synchronized signal close.
     unique = {}
     for s in out:
         unique[(s.family, s.symbol, s.signal_time_ms)] = s
