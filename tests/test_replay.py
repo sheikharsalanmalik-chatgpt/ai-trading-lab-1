@@ -91,7 +91,7 @@ class ReplayOrchestrationTests(unittest.TestCase):
     def test_oos_end_is_exclusive_at_completed_signal_close(self):
         one_h, four_h = history()
         signals = [
-            make_signal(one_h, four_h, 199, 49, signal_time_ms=250*H1-1),
+            make_signal(one_h, four_h, 199, 49, signal_time_ms=249*H1),
             make_signal(one_h, four_h, 203, 50, signal_time_ms=250*H1),
         ]
         result = build_symbol_event_ledger(
@@ -112,7 +112,7 @@ class ReplayOrchestrationTests(unittest.TestCase):
         )
         self.assertEqual(result.raw_signal_count, 1)
         self.assertEqual(len(result.events), 1)
-        self.assertEqual(result.events[0].signal_time_ms, 250*H1-1)
+        self.assertEqual(result.events[0].signal_time_ms, 249*H1)
 
     def test_cohort_runner_executes_configured_horizon_and_cost_grid(self):
         one_h, four_h = history()
