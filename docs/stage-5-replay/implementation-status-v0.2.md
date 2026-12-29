@@ -14,12 +14,17 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Family-aware execution: 10-bar rolling-low stop proxy minus 0.25 ATR, >1 ATR entry-gap rejection, 2R target, family failure exits, stop-first same-candle precedence, 24h per-symbol/per-family cooldown and maturity-pending state.
 - Symbol-level replay orchestration, event-level canonical ledger serialization and SHA-256 integrity hash, benchmark alignment and regime/context capture.
 - Corrected signal-time semantics across signal generation, execution validation, replay context and tests. The last eligible synchronized close before the OOS end is 2026-12-17 08:00 UTC; a close at 12:00 UTC is excluded. Added a direct exclusive-boundary regression test.
-- GitHub Actions component-test workflow. Latest verified hosted run: 43 tests passed (run 52608308410, 29 Dec 2026).
+- Added realized R multiple to each closed event and made it a required ledger field.
+- Added interval-aligned archive end bounds so the 1h dataset can include the 08:00-09:00 UTC exit candle while the 4h dataset stops at its last completed 08:00 UTC boundary.
+- Added a controlled manual OOS runner for the frozen 27-symbol cohort. It is gated until 2027-01-01 12:00 UTC, retrieves Binance Vision archives in memory, fails closed on incomplete coverage, and writes only manifests, event ledger and compact summaries.
+- Added grouped summaries for all 30 family/horizon/cost combinations, including zero-event variants, per-symbol net contribution, BTC/volatility regime breakdown, event-matched BTC/ETH returns and same-day cross-symbol event clusters. Portfolio drawdown is deliberately not inferred.
+- Added a manual GitHub Actions workflow that retains the compact replay artifact for 14 days; raw candles are not committed or retained as artifacts.
+- GitHub Actions component-test workflow. Latest verified hosted run: 46 tests passed (run 52609392554, 29 Dec 2026).
 - The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
 
-- Full 27-symbol Binance Vision history for the approved interval, with sufficient pre-roll and post-window exit coverage. No complete cohort dataset or dataset manifest set has been produced.
+- Full 27-symbol Binance Vision history for the approved interval, with sufficient pre-roll and post-window exit coverage. The manual runner is implemented, but no complete cohort dataset or dataset manifest set has yet been produced.
 - Ten completed family/horizon replay variants over all 27 symbols, including retained accepted, rejected, closed and maturity-pending events.
 - Independent result summaries and validation of 30/40/60 bps round-trip cost scenarios, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event clustering.
 - Reconciliation of independent event-level results against the immutable frozen aggregate records. Do not force-match or overwrite historical results.
@@ -43,7 +48,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 
 ## Latest verification
 
-- GitHub Actions run 52608308410 completed successfully: **43 passed in 0.14s**.
+- GitHub Actions run 52609392554 completed successfully: **46 passed in 0.13s**. CI also smoke-checks the OOS runner CLI.
 - This is component and synthetic-fixture CI only. It does not validate live Binance Vision retrieval or historical strategy performance.
 - Timestamp audit found and corrected a material boundary defect: the prior code used the 4h candle open as the signal time, which could misclassify signals at the exclusive OOS end. Signal timestamps now use the completed UTC close boundary, and execution checks enforce the same convention.
 
