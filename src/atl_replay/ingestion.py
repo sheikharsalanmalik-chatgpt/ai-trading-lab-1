@@ -195,7 +195,7 @@ class CohortIngestionResult:
         )
 
 
-def ingest_cohort(
+def ingest_api_cohort(
     start_ms: int,
     end_ms: int,
     retrieved_at_utc: str,
@@ -206,10 +206,10 @@ def ingest_cohort(
     sleep=time.sleep,
     monotonic=time.monotonic,
 ) -> CohortIngestionResult:
-    """Retrieve every requested symbol/interval pair, retaining all failures.
+    """REST API adapter under Binance API Market Data Terms.
 
-    Candle arrays stay in memory for replay processing. This function does not
-    write raw history to Notion, Git, or a database.
+    Not the historical archive path. For frozen historical replay, use
+    vision.ingest_vision_cohort. Candle arrays remain in memory only.
     """
     symbol_list = tuple(symbols)
     if not symbol_list or len(set(symbol_list)) != len(symbol_list):
