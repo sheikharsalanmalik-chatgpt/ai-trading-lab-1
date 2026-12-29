@@ -19,7 +19,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Added a controlled manual OOS runner for the frozen 27-symbol cohort. It is gated until 2027-01-01 12:00 UTC, retrieves Binance Vision archives in memory, fails closed on incomplete coverage, and writes only manifests, event ledger and compact summaries.
 - Added grouped summaries for all 30 family/horizon/cost combinations, including zero-event variants, per-symbol net contribution, BTC/volatility regime breakdown, event-matched BTC/ETH returns and same-day cross-symbol event clusters. Portfolio drawdown is deliberately not inferred.
 - Added a manual GitHub Actions workflow that retains the compact replay artifact for 14 days; raw candles are not committed or retained as artifacts.
-- GitHub Actions component-test workflow. Latest verified hosted run: 46 tests passed (run 52609392554, 29 Dec 2026).
+- GitHub Actions component-test workflow. Latest verified hosted run: 46 tests passed (run 52609927566, 29 Dec 2026).
 - The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
@@ -48,7 +48,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 
 ## Latest verification
 
-- GitHub Actions run 52609392554 completed successfully: **46 passed in 0.13s**. CI also smoke-checks the OOS runner CLI.
+- GitHub Actions run 52609927566 completed successfully: **46 passed in 0.10s**. CI also smoke-checks the OOS runner CLI.
 - This is component and synthetic-fixture CI only. It does not validate live Binance Vision retrieval or historical strategy performance.
 - Timestamp audit found and corrected a material boundary defect: the prior code used the 4h candle open as the signal time, which could misclassify signals at the exclusive OOS end. Signal timestamps now use the completed UTC close boundary, and execution checks enforce the same convention.
 
