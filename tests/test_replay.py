@@ -1,0 +1,95 @@
+import unittest
+from types import SimpleNamespace
+
+from atl_replay.engine import Candle, validate_candles
+from atl_replay.ledger import canonical_event_json
+from atl_replay.replay import build_symbol_event_ledger
+
+
+H1 = 3_600_000
+H4 = 14_400_000
+
+
+def history():
+    one_h = [
+        Candle(i*H1, 100, 101, 99, 100, 100, 10_000, (i+1)*H1-1)
+        for i in range(250)
+    ]
+    four_h = [
+        Candle(i*H4, 100, 101, 99, 100, 400, 40_000, (i+1)*H4-1)
+        for i in range(65)
+    ]
+    return one_h, four_h
+
+
+def make_signal(one_h, four_h, i, j):
+    return SimpleNamespace(
+        family="Momentum + Volume Expansion",
+        symbol="TESTUSDT",
+        signal_index_1h=i,
+        signal_index_4h=j,
+        signal_time_ms=four_h[j].open_time,
+        entry_index_1h=i+1,
+        entry_time_ms=one_h[i+1].open_time,
+        breakout_level=None,
+    )
+
+
+class ReplayOrchestrationTests(unittest.TestCase):
+    def test_builds_closed_and_cooldown_rejected_ledger_events(self):
+        one_h, four_h = history()
+        signals = [
+            make_signal(one_h, four_h, 199, 49),
+            make_signal(one_h, four_h, 203, 50),
+        ]
+        result = build_symbol_event_ledger(
+            symbol="TESTUSDT",
+            signals=signals,
+            one_h=one_h,
+            four_h=four_h,
+            btc_one_h=one_h,
+            btc_four_h=four_h,
+            eth_one_h=one_h,
+            eth_four_h=four_h,
+            coin_btc_ratio_4h=None,
+            oos_start_ms=0,
+            oos_end_ms=300*H1,
+            horizon_hours=24,
+            slippage_bps_per_side=10,
+            dataset_hash="test-dataset-hash",
+        )
+        self.assertEqual(result.raw_signal_count, 2)
+        self.assertEqual(result.cooldown_rejected_count, 1)
+        self.assertEqual([e.status for e in result.events], ["CLOSED", "REJECTED"])
+        self.assertEqual(result.events[0].btc_benchmark_return, 0.0)
+        self.assertEqual(result.events[0].eth_benchmark_return, 0.0)
+        self.assertEqual(result.events[1].rejection_reason, "WITHIN_24H_OF_PREVIOUS_ACCEPTED_ENTRY")
+        for event in result.events:
+            canonical_event_json(event)
+        self.assertTrue(result.ledger_sha256)
+
+    def test_rejects_gapped_benchmark_history(self):
+        one_h, four_h = history()
+        gapped = one_h[:100] + one_h[101:]
+        signal = make_signal(one_h, four_h, 199, 49)
+        with self.assertRaisesRegex(ValueError, "BTC 1h history contains gaps"):
+            build_symbol_event_ledger(
+                symbol="TESTUSDT",
+                signals=[signal],
+                one_h=one_h,
+                four_h=four_h,
+                btc_one_h=gapped,
+                btc_four_h=four_h,
+                eth_one_h=one_h,
+                eth_four_h=four_h,
+                coin_btc_ratio_4h=None,
+                oos_start_ms=0,
+                oos_end_ms=300*H1,
+                horizon_hours=24,
+                slippage_bps_per_side=10,
+                dataset_hash="test-dataset-hash",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
