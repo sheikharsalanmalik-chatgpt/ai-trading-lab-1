@@ -139,7 +139,7 @@ def simulate_family_trade(
             stop=stop,
             target=target,
             initial_risk=entry_fill - stop,
-            r_multiple=(result["net_return"] * entry_fill) / (entry_fill - stop),
+            r_multiple=(result["net_return"] * entry_fill * (1.0 + fee)) / (entry_fill - stop),
         )
         return result
 
