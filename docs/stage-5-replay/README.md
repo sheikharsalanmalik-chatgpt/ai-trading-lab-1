@@ -9,7 +9,7 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 - Binance Vision monthly/daily archive ingestion with SHA-256 verification and provenance manifests: implemented; full live cohort ingestion has not yet been run.
 - Event-level ledger, symbol replay and cohort orchestration across configured horizons/cost scenarios: implemented; full 27-symbol execution has not yet been run.
 - Manual OOS replay runner and GitHub Actions workflow: committed. The runner waits until 1 Jan 2027 12:00 UTC for the final daily archive, then fetches the 27-symbol cohort and writes compact manifests, event ledgers and grouped summaries as a 14-day workflow artifact.
-- GitHub Actions: latest hosted run passed **46 tests** (run 52609392554).
+- GitHub Actions: latest hosted run passed **46 tests** (run 52609927566).
 - Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 
 ## Verified implementation details
