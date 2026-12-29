@@ -8,12 +8,13 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Python package scaffold, version 0.2.0.
 - Completed-candle Binance kline parsing and OHLC, duplicate-timestamp and interval-gap validation.
 - SMA-seeded EMA, Wilder ATR(14), Wilder RSI(14), quote-volume RV (4 recent / preceding 16), BTC 4h trend regime and historical volatility-rank primitives.
-- Five Spot-long family signal generators, including the breakout-retest state machine, implemented against the frozen v1.0 entry conditions.
+- Five Spot-long family signal generators, including the breakout-retest state machine, implemented against the frozen v1.0 entry conditions. Signals are now timestamped at the completed UTC close boundary; the exclusive OOS end boundary is tested.
 - Binance Vision monthly/daily historical archive ingestion with SHA-256 sidecar verification, post-2025 microsecond timestamp normalization, provenance manifests and explicit missing-archive/gap reporting.
 - Separate Binance REST adapter retained for API Market Data Terms use; it is not the historical replay source.
 - Family-aware execution: 10-bar rolling-low stop proxy minus 0.25 ATR, >1 ATR entry-gap rejection, 2R target, family failure exits, stop-first same-candle precedence, 24h per-symbol/per-family cooldown and maturity-pending state.
 - Symbol-level replay orchestration, event-level canonical ledger serialization and SHA-256 integrity hash, benchmark alignment and regime/context capture.
-- GitHub Actions component-test workflow. Latest verified hosted run: 42 tests passed (run 52601915942, 29 Dec 2026).
+- Corrected signal-time semantics across signal generation, execution validation, replay context and tests. The last eligible synchronized close before the OOS end is 2026-12-17 08:00 UTC; a close at 12:00 UTC is excluded. Added a direct exclusive-boundary regression test.
+- GitHub Actions component-test workflow. Latest verified hosted run: 43 tests passed (run 52608308410, 29 Dec 2026).
 - The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
@@ -39,6 +40,12 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Original v1.0 rules and historical aggregate records remain immutable.
 - No paper trading, live trading, leverage, exchange account connections or order execution.
 - Separate Rapid Gainers Scanner is out of scope and must not be modified.
+
+## Latest verification
+
+- GitHub Actions run 52608308410 completed successfully: **43 passed in 0.14s**.
+- This is component and synthetic-fixture CI only. It does not validate live Binance Vision retrieval or historical strategy performance.
+- Timestamp audit found and corrected a material boundary defect: the prior code used the 4h candle open as the signal time, which could misclassify signals at the exclusive OOS end. Signal timestamps now use the completed UTC close boundary, and execution checks enforce the same convention.
 
 ## Decision
 
