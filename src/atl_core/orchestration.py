@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Mapping, Sequence
 
+from .policy import DecisionStatus, PolicyDecision
+
 
 class RunStatus(str, Enum):
     PLANNED = "PLANNED"
@@ -230,7 +232,7 @@ class Orchestrator:
                     if dep_record.status in TASK_TERMINAL and dep_record.status not in TASK_SUCCESS:
                         record.warnings.append(f"OPTIONAL_DEPENDENCY_FAILED:{dep.task_id}")
                     elif dep_record.status not in TASK_SUCCESS:
-                        waiting = True
+                        record.warnings.append(f"OPTIONAL_DEPENDENCY_PENDING_SKIPPED:{dep.task_id}")
                     continue
                 if dep_record.status in TASK_TERMINAL and dep_record.status not in TASK_SUCCESS:
                     record.status = TaskStatus.BLOCKED
@@ -249,13 +251,13 @@ class Orchestrator:
         run_id: str,
         task_id: str,
         now_utc: datetime,
-        policy_status: str,
+        policy_decision: PolicyDecision,
     ) -> TaskRecord:
         run = self._run(run_id)
         now = _utc(now_utc)
         if run.status not in {RunStatus.DISPATCHING, RunStatus.IN_PROGRESS}:
             raise ValueError("run is not dispatching")
-        if policy_status != "ALLOW":
+        if not isinstance(policy_decision, PolicyDecision) or policy_decision.status != DecisionStatus.ALLOW:
             record = self._task(run, task_id)
             self._set_task_state(record, TaskStatus.REJECTED)
             record.failure_reason = "POLICY_NOT_ALLOW"
@@ -318,8 +320,8 @@ class Orchestrator:
         record = self._task(run, task_id)
         if record.status not in {TaskStatus.FAILED, TaskStatus.EXPIRED}:
             raise ValueError("only failed or expired tasks can be retried")
-        if record.failure_class not in {"TRANSIENT", "TIMEOUT"}:
-            raise ValueError("NON_RETRYABLE_FAILURE_CLASS")
+        if record.failure_class != "TRANSIENT":
+            raise ValueError("NON_RETRYABLE_FAILURE_CLASS_OR_UNRECONCILED_TIMEOUT")
         if record.attempt_count >= record.spec.max_attempts or run.retries_used >= run.config.retry_budget:
             raise ValueError("RETRY_BUDGET_EXHAUSTED")
         record.status = TaskStatus.QUEUED
@@ -327,8 +329,34 @@ class Orchestrator:
         record.deadline_utc = None
         record.completed_at_utc = None
         record.failure_reason = None
+        record.failure_class = None
+        record.result = None
+        record.warnings.append("RETRIED_AFTER_TRANSIENT_FAILURE")
         run.retries_used += 1
         return record
+
+    def reconcile_timeout(
+        self,
+        run_id: str,
+        task_id: str,
+        commit_status: str,
+        *,
+        result: Mapping[str, object] | None = None,
+    ) -> TaskRecord:
+        """Resolve an expired task before any retry of an uncertain write."""
+        run = self._run(run_id)
+        record = self._task(run, task_id)
+        if record.status != TaskStatus.EXPIRED or record.failure_class != "TIMEOUT":
+            raise ValueError("task is not an unreconciled timeout")
+        if commit_status == "COMMITTED":
+            record.status = TaskStatus.SUCCEEDED_WITH_WARNINGS
+            record.result = dict(result or {"commit_reconciled": True})
+            record.warnings.append("COMMIT_CONFIRMED_AFTER_TIMEOUT")
+            return record
+        if commit_status == "NOT_COMMITTED":
+            record.failure_class = "TRANSIENT"
+            return self.retry_task(run_id, task_id)
+        raise ValueError("COMMIT_STATUS_UNVERIFIED")
 
     def check_deadlines(self, run_id: str, now_utc: datetime) -> tuple[str, ...]:
         run = self._run(run_id)
@@ -384,6 +412,8 @@ class Orchestrator:
 
     def create_recovery_run(self, parent_run_id: str, new_run_id: str, now_utc: datetime) -> WorkflowRun:
         parent = self._run(parent_run_id)
+        if parent.status not in {RunStatus.RECOVERY_REQUIRED, RunStatus.PARTIAL, RunStatus.FAILED}:
+            raise ValueError("parent run is not eligible for recovery")
         return self.create_run(
             new_run_id, parent.config, parent.task_specs, now_utc,
             parent_run_id=parent.run_id,
