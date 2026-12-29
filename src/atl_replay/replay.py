@@ -322,6 +322,18 @@ class CohortReplayResult:
         return not self.errors and self.benchmark_issue_count == 0
 
 
+def _require_complete_manifest(datasets: dict, key: tuple[str, str]) -> None:
+    if key not in datasets:
+        raise ValueError(f"missing dataset {key[0]} {key[1]}")
+    _, manifest = datasets[key]
+    if manifest.gap_count or manifest.leading_missing_candles or manifest.trailing_missing_candles:
+        raise ValueError(
+            f"{key[0]} {key[1]} requested-range coverage is incomplete "
+            f"(internal_gaps={manifest.gap_count}, leading={manifest.leading_missing_candles}, "
+            f"trailing={manifest.trailing_missing_candles})"
+        )
+
+
 def _manifest_hash(datasets: dict, keys: Sequence[tuple[str, str]]) -> str:
     items = []
     for key in sorted(keys):
@@ -373,8 +385,7 @@ def run_cohort_replay(
     required_benchmarks = ("BTCUSDT", "ETHUSDT")
     for benchmark in required_benchmarks:
         for interval in ("1h", "4h"):
-            if (benchmark, interval) not in datasets:
-                raise ValueError(f"missing required benchmark dataset {benchmark} {interval}")
+            _require_complete_manifest(datasets, (benchmark, interval))
     btc_one_h = datasets[("BTCUSDT", "1h")][0]
     btc_four_h = datasets[("BTCUSDT", "4h")][0]
     eth_one_h = datasets[("ETHUSDT", "1h")][0]
@@ -384,6 +395,8 @@ def run_cohort_replay(
     errors = []
     for symbol in symbol_list:
         try:
+            _require_complete_manifest(datasets, (symbol, "1h"))
+            _require_complete_manifest(datasets, (symbol, "4h"))
             one_h, _ = datasets[(symbol, "1h")]
             four_h, _ = datasets[(symbol, "4h")]
             ratio = _coin_btc_ratio(four_h, btc_four_h)
