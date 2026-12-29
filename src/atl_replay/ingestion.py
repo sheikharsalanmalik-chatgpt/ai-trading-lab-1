@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Callable, Sequence
@@ -164,3 +165,102 @@ def split_contiguous_segments(candles: Sequence[Candle], interval_ms: int) -> li
             current.append(candle)
     segments.append(current)
     return segments
+
+
+FROZEN_COHORT = (
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
+    "ADAUSDT", "DOGEUSDT", "LINKUSDT", "LTCUSDT", "BCHUSDT",
+    "AVAXUSDT", "TRXUSDT", "DOTUSDT", "UNIUSDT", "AAVEUSDT",
+    "SUIUSDT", "TAOUSDT", "NEARUSDT", "XLMUSDT", "JUPUSDT",
+    "CFXUSDT", "PUMPUSDT", "XPLUSUSDT", "ATUSDT", "MMTUSDT",
+    "KAIAUSDT", "SEIUSDT",
+)
+
+
+@dataclass(frozen=True)
+class CohortIngestionResult:
+    symbols: tuple[str, ...]
+    start_ms: int
+    end_ms: int
+    datasets: dict
+    failures: tuple[dict, ...]
+    coverage_issues: tuple[dict, ...]
+
+    @property
+    def complete(self) -> bool:
+        return (
+            len(self.datasets) == len(self.symbols) * len(INTERVAL_MS)
+            and not self.failures
+            and not self.coverage_issues
+        )
+
+
+def ingest_cohort(
+    start_ms: int,
+    end_ms: int,
+    retrieved_at_utc: str,
+    *,
+    symbols: Sequence[str] = FROZEN_COHORT,
+    page_fetcher: Callable = fetch_binance_page,
+    request_spacing_seconds: float = 0.1,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
+) -> CohortIngestionResult:
+    """Retrieve every requested symbol/interval pair, retaining all failures.
+
+    Candle arrays stay in memory for replay processing. This function does not
+    write raw history to Notion, Git, or a database.
+    """
+    symbol_list = tuple(symbols)
+    if not symbol_list or len(set(symbol_list)) != len(symbol_list):
+        raise ValueError("symbols must be a nonempty unique sequence")
+    if request_spacing_seconds < 0:
+        raise ValueError("request_spacing_seconds must be nonnegative")
+
+    last_request = [None]
+
+    def throttled_fetch(symbol, interval, page_start, page_end, limit):
+        if last_request[0] is not None:
+            elapsed = monotonic() - last_request[0]
+            wait = request_spacing_seconds - elapsed
+            if wait > 0:
+                sleep(wait)
+        result = page_fetcher(symbol, interval, page_start, page_end, limit)
+        last_request[0] = monotonic()
+        return result
+
+    datasets = {}
+    failures = []
+    coverage_issues = []
+    for symbol in symbol_list:
+        for interval in INTERVAL_MS:
+            try:
+                candles, manifest = fetch_history(
+                    symbol, interval, start_ms, end_ms, retrieved_at_utc,
+                    page_fetcher=throttled_fetch,
+                )
+                datasets[(symbol, interval)] = (candles, manifest)
+                if manifest.gap_count or manifest.leading_missing_candles or manifest.trailing_missing_candles:
+                    coverage_issues.append({
+                        "symbol": symbol,
+                        "interval": interval,
+                        "gap_count": manifest.gap_count,
+                        "leading_missing_candles": manifest.leading_missing_candles,
+                        "trailing_missing_candles": manifest.trailing_missing_candles,
+                    })
+            except Exception as exc:
+                failures.append({
+                    "symbol": symbol,
+                    "interval": interval,
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                })
+
+    return CohortIngestionResult(
+        symbols=symbol_list,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        datasets=datasets,
+        failures=tuple(failures),
+        coverage_issues=tuple(coverage_issues),
+    )
