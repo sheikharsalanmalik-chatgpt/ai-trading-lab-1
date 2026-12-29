@@ -8,7 +8,8 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 - Deterministic indicators, candle validation, family signal generation and family-aware execution primitives: implemented.
 - Binance Vision monthly/daily archive ingestion with SHA-256 verification and provenance manifests: implemented; full live cohort ingestion has not yet been run.
 - Event-level ledger, symbol replay and cohort orchestration across configured horizons/cost scenarios: implemented; full 27-symbol execution has not yet been run.
-- GitHub Actions: latest hosted run passed **43 tests** (run 52608308410).
+- Manual OOS replay runner and GitHub Actions workflow: committed. The runner waits until 1 Jan 2027 12:00 UTC for the final daily archive, then fetches the 27-symbol cohort and writes compact manifests, event ledgers and grouped summaries as a 14-day workflow artifact.
+- GitHub Actions: latest hosted run passed **46 tests** (run 52609392554).
 - Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 
 ## Verified implementation details
@@ -20,8 +21,9 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 - Historical ingestion reads Binance Vision monthly/daily Spot archives, verifies ZIP files against SHA-256 sidecars, normalizes post-2025 microsecond timestamps to UTC milliseconds, and records missing archives/gaps. Raw candles remain in memory.
 - A separate Binance REST adapter exists for API Market Data Terms use; it is not the historical replay source.
 - Family-aware execution implements the 10-bar rolling-low stop proxy, 0.25 ATR buffer, >1 ATR entry-gap rejection, 2R target, family-specific close exits, stop-first same-candle precedence, 24h/14d maturity and explicit 24h per-symbol/per-family cooldown decisions.
-- Symbol and cohort replay functions preserve accepted, rejected, closed and maturity-pending events, with event-level canonical serialization and ledger hashes. The cohort runner can execute each of five families at 24h and 14d horizons across 5/10/20 bps per-side slippage scenarios with 10 bps per-side fees.
-- The completed 43-test CI run validates components and synthetic orchestration fixtures only. It is not evidence of a successful live historical archive ingestion or full-cohort replay.
+- Symbol and cohort replay functions preserve accepted, rejected, closed and maturity-pending events, with event-level canonical serialization and ledger hashes. Closed events now retain realized R multiples. The cohort runner can execute each of five families at 24h and 14d horizons across 5/10/20 bps per-side slippage scenarios with 10 bps per-side fees.
+- The OOS runner emits all 30 family/horizon/cost summary rows, including zero-event variants, plus symbol contributions, BTC/volatility regime breakdowns, event-matched benchmarks and same-day cross-symbol cluster counts. It explicitly does not invent a portfolio equity curve or drawdown.
+- The completed 46-test CI run validates components, synthetic orchestration fixtures and OOS summary logic; CI also smoke-checks the runner CLI. It is not evidence of a successful live historical archive ingestion or full-cohort replay.
 
 ## Remaining blockers
 
