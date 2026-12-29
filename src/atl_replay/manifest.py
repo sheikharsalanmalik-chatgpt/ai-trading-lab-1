@@ -29,6 +29,7 @@ class DatasetManifest:
     requested_end_time_ms: int | None = None
     leading_missing_candles: int = 0
     trailing_missing_candles: int = 0
+    source_artifact_hashes: tuple[tuple[str, str], ...] = ()
 
 
 def build_manifest(
@@ -41,6 +42,7 @@ def build_manifest(
     interval_ms: int,
     requested_start_time_ms: int | None = None,
     requested_end_time_ms: int | None = None,
+    source_artifact_hashes: Sequence[tuple[str, str]] = (),
 ) -> DatasetManifest:
     if not all((symbol, interval, source, retrieved_at_utc)):
         raise ValueError("symbol, interval, source and retrieved_at_utc are required")
@@ -75,6 +77,7 @@ def build_manifest(
         "requested_end_time_ms": requested_end_time_ms,
         "leading_missing_candles": leading_missing,
         "trailing_missing_candles": trailing_missing,
+        "source_artifact_hashes": tuple(sorted(source_artifact_hashes)),
     }
     manifest_hash = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
