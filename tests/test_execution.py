@@ -26,7 +26,7 @@ def signal():
         signal_index_1h=199,
         entry_index_1h=200,
         signal_index_4h=49,
-        signal_time_ms=49*H4,
+        signal_time_ms=200*H1,
         breakout_level=100.0,
     )
 
@@ -44,7 +44,7 @@ class ExecutionTests(unittest.TestCase):
             signal_index_1h=200,
             entry_index_1h=201,
             signal_index_4h=49,
-            signal_time_ms=one_h[200].open_time,
+            signal_time_ms=one_h[200].close_time + 1,
             breakout_level=99.0,
         )
         result = simulate_family_trade(
