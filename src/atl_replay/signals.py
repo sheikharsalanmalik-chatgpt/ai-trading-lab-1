@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from .engine import Candle, ema, rsi, relative_volume, rolling_high
+from .engine import Candle, ema, rsi, relative_volume, rolling_high, validate_candles
 
 
 @dataclass(frozen=True)
@@ -83,12 +83,14 @@ def generate_signals(
     """
     if not symbol:
         raise ValueError("symbol is required")
+    one_h, gaps_1h = validate_candles(one_h, 3_600_000)
+    four_h, gaps_4h = validate_candles(four_h, 14_400_000)
+    btc_four_h, gaps_btc = validate_candles(btc_four_h, 14_400_000)
+    eth_four_h, gaps_eth = validate_candles(eth_four_h, 14_400_000)
+    if gaps_1h or gaps_4h or gaps_btc or gaps_eth:
+        raise ValueError("input history contains gaps; split into contiguous segments before signal generation")
     if len(one_h) < 60 or len(four_h) < 60:
         return []
-    if any(b.open_time-a.open_time != 3_600_000 for a,b in zip(one_h, one_h[1:])):
-        raise ValueError("1h input contains gaps; split into contiguous segments before signal generation")
-    if any(b.open_time-a.open_time != 14_400_000 for a,b in zip(four_h, four_h[1:])):
-        raise ValueError("4h input contains gaps; split into contiguous segments before signal generation")
 
     e20_1 = ema([c.close for c in one_h], 20)
     e50_1 = ema([c.close for c in one_h], 50)
