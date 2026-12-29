@@ -1,22 +1,35 @@
 # Stage 5 Independent Replay
 
-This directory is reserved for the versioned deterministic independent replay implementation governed by the approved Notion contract:
+Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29 Dec 2026** and the immutable **Five Crypto Strategy Families — Executable Rules v1.0**.
 
-**Deterministic Independent Replay Contract v0.2 — Approved — 29 Dec 2026**
-
-## Current status
+## Current status — 30 Dec 2026
 
 - Contract: approved.
-- Replay implementation: not yet committed.
-- Independent replay execution: not yet performed.
-- Strategy qualification / paper-trading gate: closed.
+- Core deterministic indicators, candle validation, execution primitives and basic metrics: committed.
+- Dataset provenance manifest and event-ledger schema: committed.
+- Five Spot-long family signal generator: committed as an initial implementation of the v1.0 entry conditions.
+- Unit-test workflow: configured; latest hosted run is not yet visible/verified.
+- Full 27-symbol replay: not executed.
+- Stage 5 acceptance: not passed. Paper gate remains closed.
 
-## Required implementation controls
+## Implementation boundaries and known gaps
 
-1. Preserve the original strategy rules and frozen aggregate experiment records.
-2. Record dataset source, retrieval time, coverage, gaps, and checksums in a manifest.
-3. Keep signal events, simulated trades, and audit outputs reproducible and separately identifiable.
-4. Apply the approved costs, cooldown, execution ordering, maturity handling, and acceptance gates exactly as specified in the contract.
-5. Keep missing or unrecoverable historical inputs explicit. Never fabricate data or results.
+1. Signal generation requires contiguous synchronized completed Spot 1h/4h candles and matching BTC/ETH 4h benchmark candles. Gaps fail closed; a future ingestion layer must segment data and preserve gap boundaries.
+2. The signal module does not certify external quality gates such as Spot turnover, spread/depth, token identity, supply/unlock status. These must be supplied by a separate point-in-time eligibility dataset.
+3. Family-specific structural stops, entry-gap rejection, failure exits, 24h per-symbol/per-family cooldown, 24h/14d holding horizons, stop-first same-candle handling and trade/event orchestration still need integration and tests.
+4. The replay runner must generate ten independent family/horizon results, retain rejected and maturity-pending events, and calculate cost scenarios at 5/10/20 bps slippage per side with the approved 10 bps taker fee per side.
+5. Dataset retrieval must preserve source, UTC retrieval time, coverage, missing intervals and content hashes. No missing candle or unavailable historical universe member may be fabricated.
+6. Walk-forward history and historical point-in-time universe/delisting treatment remain required before qualification.
 
-Research and historical simulation only. No live trading, exchange account connections, or order execution.
+## Frozen validation gates
+
+- At least 30 independent OOS events across at least 8 symbols.
+- Positive net expectancy and profit factor >= 1.20 after base costs.
+- Maximum drawdown <= 15%.
+- No single symbol contributes >25% of net profit.
+- Positive result under 20 bps/side slippage.
+- Chronological walk-forward and survivorship-bias controls.
+
+No strategy may pass by relaxing these thresholds or excluding inconvenient events after results are observed.
+
+Research and historical simulation only. No paper trading, live trading, leverage, exchange account connections or order execution. The separate Rapid Gainers Scanner is out of scope and must not be modified.
