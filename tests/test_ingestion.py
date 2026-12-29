@@ -1,6 +1,6 @@
 import unittest
 
-from atl_replay.ingestion import fetch_history
+from atl_replay.ingestion import BinanceRetrievalError, fetch_history, split_contiguous_segments
 
 
 H1 = 3_600_000
@@ -31,6 +31,10 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(calls, [0, 2*H1])
         self.assertEqual(manifest.gap_count, 0)
         self.assertEqual(manifest.row_count, 3)
+        self.assertEqual(manifest.requested_start_time_ms, 0)
+        self.assertEqual(manifest.requested_end_time_ms, 3*H1)
+        self.assertEqual(manifest.leading_missing_candles, 0)
+        self.assertEqual(manifest.trailing_missing_candles, 0)
 
     def test_gaps_are_recorded_and_never_filled(self):
         source = [raw(0), raw(2*H1)]
@@ -46,6 +50,17 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(len(candles), 2)
         self.assertEqual(manifest.gap_count, 1)
         self.assertEqual(manifest.gaps, ((0, 2*H1),))
+        self.assertEqual(manifest.trailing_missing_candles, 0)
+        segments = split_contiguous_segments(candles, H1)
+        self.assertEqual([len(x) for x in segments], [1, 1])
+
+    def test_empty_source_response_is_not_a_valid_dataset(self):
+        with self.assertRaises(BinanceRetrievalError):
+            fetch_history(
+                "TESTUSDT", "1h", 0, H1,
+                "2026-12-30T00:00:00Z",
+                page_fetcher=lambda *args: [],
+            )
 
     def test_rejects_unsupported_interval(self):
         with self.assertRaisesRegex(ValueError, "only 1h and 4h"):
