@@ -15,6 +15,7 @@ from statistics import mean, median
 import sys
 
 from atl_replay.ingestion import FROZEN_COHORT
+from atl_replay.execution import FAMILIES
 from atl_replay.vision import ingest_vision_cohort
 from atl_replay.replay import run_cohort_replay
 
@@ -54,12 +55,36 @@ def summarize(events):
     btc = [e.btc_benchmark_return for e in closed if e.btc_benchmark_return is not None]
     eth = [e.eth_benchmark_return for e in closed if e.eth_benchmark_return is not None]
     symbols = {e.symbol for e in closed}
+    symbol_totals = defaultdict(float)
+    for event in closed:
+        symbol_totals[event.symbol] += event.net_return or 0.0
+    regime_breakdown = {}
+    for field_name in ("btc_regime", "asset_volatility_regime"):
+        buckets = defaultdict(list)
+        for event in closed:
+            buckets[getattr(event, field_name) or "UNKNOWN"].append(event.net_return)
+        regime_breakdown[field_name] = {
+            label: {"closed_events": len(values), "mean_net_return": mean(values)}
+            for label, values in sorted(buckets.items()) if values
+        }
+    by_day = defaultdict(set)
+    for event in events:
+        day = datetime.fromtimestamp(event.signal_time_ms / 1000, UTC).date().isoformat()
+        by_day[day].add(event.symbol)
+    cross_symbol_days = {day: len(symbols_on_day) for day, symbols_on_day in by_day.items() if len(symbols_on_day) > 1}
     return {
         "events_total": len(events),
         "closed": len(closed),
         "maturity_pending": pending,
         "rejected": rejected,
         "symbols_with_closed_events": len(symbols),
+        "per_symbol_arithmetic_net_return_contribution": dict(sorted(symbol_totals.items())),
+        "regime_breakdown": regime_breakdown,
+        "cross_symbol_signal_clusters": {
+            "days_with_multiple_symbols": len(cross_symbol_days),
+            "maximum_symbols_on_one_utc_day": max(cross_symbol_days.values(), default=0),
+            "symbols_per_day": dict(sorted(cross_symbol_days.items())),
+        },
         "mean_net_return": mean(returns) if returns else None,
         "median_net_return": median(returns) if returns else None,
         "profit_factor": pf,
@@ -169,6 +194,10 @@ def main() -> int:
     })
 
     grouped = defaultdict(list)
+    for family in sorted(FAMILIES):
+        for horizon in (24, 336):
+            for slippage in (5, 10, 20):
+                grouped[(family, horizon, slippage)] = []
     for run in replay.runs:
         for event in run.events:
             grouped[(event.family, event.horizon_hours, event.slippage_bps_per_side)].append(event)
