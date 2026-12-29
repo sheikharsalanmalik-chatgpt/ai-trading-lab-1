@@ -25,6 +25,10 @@ class DatasetManifest:
     gaps: tuple[tuple[int, int], ...]
     content_sha256: str
     manifest_sha256: str
+    requested_start_time_ms: int | None = None
+    requested_end_time_ms: int | None = None
+    leading_missing_candles: int = 0
+    trailing_missing_candles: int = 0
 
 
 def build_manifest(
@@ -35,11 +39,23 @@ def build_manifest(
     retrieved_at_utc: str,
     rows: Sequence[Candle],
     interval_ms: int,
+    requested_start_time_ms: int | None = None,
+    requested_end_time_ms: int | None = None,
 ) -> DatasetManifest:
     if not all((symbol, interval, source, retrieved_at_utc)):
         raise ValueError("symbol, interval, source and retrieved_at_utc are required")
     candles, detected_gaps = validate_candles(rows, interval_ms)
     gaps = tuple(detected_gaps)
+    if (requested_start_time_ms is None) != (requested_end_time_ms is None):
+        raise ValueError("requested_start_time_ms and requested_end_time_ms must be supplied together")
+    if requested_start_time_ms is not None and requested_end_time_ms <= requested_start_time_ms:
+        raise ValueError("requested history range must be positive")
+    leading_missing = trailing_missing = 0
+    if requested_start_time_ms is not None and candles:
+        expected_first = ((requested_start_time_ms + interval_ms - 1) // interval_ms) * interval_ms
+        expected_last = ((requested_end_time_ms - 1) // interval_ms) * interval_ms
+        leading_missing = max(0, (candles[0].open_time - expected_first) // interval_ms)
+        trailing_missing = max(0, (expected_last - candles[-1].open_time) // interval_ms)
     content_hash = dataset_sha256(candles)
     payload = {
         "schema_version": "1",
@@ -55,6 +71,10 @@ def build_manifest(
         "gap_count": len(gaps),
         "gaps": gaps,
         "content_sha256": content_hash,
+        "requested_start_time_ms": requested_start_time_ms,
+        "requested_end_time_ms": requested_end_time_ms,
+        "leading_missing_candles": leading_missing,
+        "trailing_missing_candles": trailing_missing,
     }
     manifest_hash = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
