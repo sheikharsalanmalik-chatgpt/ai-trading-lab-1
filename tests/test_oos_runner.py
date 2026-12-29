@@ -50,3 +50,31 @@ def test_summary_reports_symbol_regime_and_event_cluster_attribution():
     assert result["per_symbol_arithmetic_net_return_contribution"]["AAAUSDT"] == 0.10
     assert result["regime_breakdown"]["btc_regime"]["Bull"]["closed_events"] == 2
     assert result["cross_symbol_signal_clusters"]["days_with_multiple_symbols"] == 1
+
+
+def test_final_archive_preflight_checks_all_symbols_and_intervals():
+    from scripts.run_stage5_oos import check_final_daily_archives
+
+    calls = []
+    def available(url):
+        calls.append(url)
+        return b"a" * 64
+
+    assert check_final_daily_archives(archive_fetcher=available) == []
+    assert len(calls) == 54
+    assert all("2026-12-31.zip.CHECKSUM" in url for url in calls)
+
+
+def test_final_archive_preflight_reports_missing_sidecars():
+    from scripts.run_stage5_oos import check_final_daily_archives
+
+    calls = 0
+    def missing_one(url):
+        nonlocal calls
+        calls += 1
+        return None if calls == 1 else b"b" * 64
+
+    unavailable = check_final_daily_archives(archive_fetcher=missing_one)
+    assert len(calls) == 54
+    assert len(unavailable) == 1
+    assert unavailable[0]["reason"] == "checksum_not_published"
