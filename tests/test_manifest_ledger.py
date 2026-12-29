@@ -23,7 +23,7 @@ def event(**overrides):
         fee_bps_per_side=10, slippage_bps_per_side=10,
         btc_regime="Bull", asset_volatility_regime="Normal",
         btc_benchmark_return=0.02, eth_benchmark_return=0.03,
-        dataset_hash="abc123",
+        dataset_hash="abc123", r_multiple=0.5,
     )
     values.update(overrides)
     return ReplayEvent(**values)
