@@ -1,0 +1,222 @@
+"""Run the frozen 27-symbol Independent Replay v0.2 OOS cohort.
+
+Raw Binance Vision candles remain in memory. Only compact manifests, event rows,
+and grouped result summaries are written to the output directory.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import asdict
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from statistics import mean, median
+import sys
+
+from atl_replay.ingestion import FROZEN_COHORT
+from atl_replay.vision import ingest_vision_cohort
+from atl_replay.replay import run_cohort_replay
+
+
+UTC = timezone.utc
+OOS_START = datetime(2026, 10, 18, 12, 0, tzinfo=UTC)
+OOS_END = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+HISTORY_START = datetime(2026, 7, 20, 8, 0, tzinfo=UTC)
+# 1h data includes the candle that closes at 09:00 UTC. The 4h ingestion
+# automatically aligns this end down to its last completed 4h boundary (08:00).
+HISTORY_END = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+FINAL_ARCHIVE_READY_AFTER = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def ms(value: datetime) -> int:
+    return int(value.timestamp() * 1000)
+
+
+def write_json(path: Path, payload) -> None:
+    path.write_text(
+        json.dumps(payload, sort_keys=True, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def summarize(events):
+    closed = [e for e in events if e.status == "CLOSED"]
+    pending = sum(e.status == "MATURITY_PENDING" for e in events)
+    rejected = sum(e.status == "REJECTED" for e in events)
+    returns = [e.net_return for e in closed if e.net_return is not None]
+    wins = [x for x in returns if x > 0]
+    losses = [x for x in returns if x < 0]
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
+    pf = gross_profit / gross_loss if gross_loss else ("infinite" if gross_profit else None)
+    r_values = [e.r_multiple for e in closed if e.r_multiple is not None]
+    btc = [e.btc_benchmark_return for e in closed if e.btc_benchmark_return is not None]
+    eth = [e.eth_benchmark_return for e in closed if e.eth_benchmark_return is not None]
+    symbols = {e.symbol for e in closed}
+    return {
+        "events_total": len(events),
+        "closed": len(closed),
+        "maturity_pending": pending,
+        "rejected": rejected,
+        "symbols_with_closed_events": len(symbols),
+        "mean_net_return": mean(returns) if returns else None,
+        "median_net_return": median(returns) if returns else None,
+        "profit_factor": pf,
+        "win_rate": len(wins) / len(returns) if returns else None,
+        "sum_net_trade_returns_arithmetic": sum(returns) if returns else None,
+        "compounded_sequential_trade_return_not_portfolio": (
+            __import__("math").prod(1 + x for x in returns) - 1 if returns else None
+        ),
+        "mean_realized_r": mean(r_values) if r_values else None,
+        "median_realized_r": median(r_values) if r_values else None,
+        "mean_event_matched_btc_return": mean(btc) if btc else None,
+        "mean_event_matched_eth_return": mean(eth) if eth else None,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", default="stage5-output")
+    parser.add_argument("--request-spacing-seconds", type=float, default=0.2)
+    args = parser.parse_args()
+
+    now = datetime.now(UTC)
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if now < FINAL_ARCHIVE_READY_AFTER:
+        message = (
+            "Final 14-day event window is not ready for archive replay. "
+            f"Retry after {FINAL_ARCHIVE_READY_AFTER.isoformat()} so the final "
+            "completed 1h exit candle and Binance Vision daily archive can be available."
+        )
+        write_json(output_dir / "stage5_ingestion_report.json", {
+            "status": "BLOCKED_NOT_MATURE",
+            "checked_at_utc": now.isoformat(),
+            "required_after_utc": FINAL_ARCHIVE_READY_AFTER.isoformat(),
+            "message": message,
+        })
+        print(message, file=sys.stderr)
+        return 2
+
+    ingestion = ingest_vision_cohort(
+        ms(HISTORY_START),
+        ms(HISTORY_END),
+        now.isoformat(),
+        symbols=FROZEN_COHORT,
+        request_spacing_seconds=args.request_spacing_seconds,
+    )
+
+    manifests = []
+    for (symbol, interval), (candles, manifest) in sorted(ingestion.datasets.items()):
+        manifests.append({
+            "symbol": symbol,
+            "interval": interval,
+            "row_count": manifest.row_count,
+            "first_open_time_ms": manifest.first_open_time_ms,
+            "last_open_time_ms": manifest.last_open_time_ms,
+            "requested_start_time_ms": manifest.requested_start_time_ms,
+            "requested_end_time_ms": manifest.requested_end_time_ms,
+            "gap_count": manifest.gap_count,
+            "leading_missing_candles": manifest.leading_missing_candles,
+            "trailing_missing_candles": manifest.trailing_missing_candles,
+            "content_sha256": manifest.content_sha256,
+            "manifest_sha256": manifest.manifest_sha256,
+            "source_artifact_hashes": manifest.source_artifact_hashes,
+        })
+
+    ingestion_report = {
+        "status": "COMPLETE" if ingestion.complete else "INCOMPLETE",
+        "checked_at_utc": now.isoformat(),
+        "history_start_utc": HISTORY_START.isoformat(),
+        "history_end_requested_utc": HISTORY_END.isoformat(),
+        "oos_start_utc_inclusive": OOS_START.isoformat(),
+        "oos_end_utc_exclusive": OOS_END.isoformat(),
+        "symbols_expected": list(FROZEN_COHORT),
+        "dataset_count": len(ingestion.datasets),
+        "datasets_expected": len(FROZEN_COHORT) * 2,
+        "failures": ingestion.failures,
+        "coverage_issues": ingestion.coverage_issues,
+        "manifests": manifests,
+    }
+    write_json(output_dir / "stage5_ingestion_report.json", ingestion_report)
+
+    if not ingestion.complete:
+        print("Historical ingestion incomplete. Replay blocked; inspect ingestion report.", file=sys.stderr)
+        return 3
+
+    replay = run_cohort_replay(
+        ingestion,
+        oos_start_ms=ms(OOS_START),
+        oos_end_ms=ms(OOS_END),
+        horizons=(24, 336),
+        slippage_scenarios=(5, 10, 20),
+        fee_bps_per_side=10,
+        symbols=FROZEN_COHORT,
+    )
+
+    all_events = [
+        asdict(event)
+        for run in replay.runs
+        for event in run.events
+    ]
+    write_json(output_dir / "stage5_event_ledger.json", {
+        "replay_version": "0.2",
+        "event_count": len(all_events),
+        "combined_ledger_sha256": replay.ledger_sha256,
+        "events": all_events,
+    })
+
+    grouped = defaultdict(list)
+    for run in replay.runs:
+        for event in run.events:
+            grouped[(event.family, event.horizon_hours, event.slippage_bps_per_side)].append(event)
+
+    summaries = []
+    for (family, horizon, slippage), events in sorted(grouped.items()):
+        summaries.append({
+            "family": family,
+            "horizon_hours": horizon,
+            "round_trip_cost_bps": 20 + 2 * slippage,
+            "slippage_bps_per_side": slippage,
+            **summarize(events),
+        })
+
+    report = {
+        "status": "COMPLETE" if replay.complete else "INCOMPLETE",
+        "replay_name": "Independent Replay v0.2",
+        "checked_at_utc": now.isoformat(),
+        "oos_start_utc_inclusive": OOS_START.isoformat(),
+        "oos_end_utc_exclusive": OOS_END.isoformat(),
+        "history_start_utc": HISTORY_START.isoformat(),
+        "history_end_utc": HISTORY_END.isoformat(),
+        "symbols": list(FROZEN_COHORT),
+        "symbol_runs": len(replay.runs),
+        "total_events": replay.total_events,
+        "benchmark_issue_count": replay.benchmark_issue_count,
+        "errors": replay.errors,
+        "combined_ledger_sha256": replay.ledger_sha256,
+        "summaries": summaries,
+        "limitations": [
+            "Sequential trade-return compounding is not a portfolio equity curve.",
+            "Portfolio drawdown and capital allocation are not inferred by this report.",
+            "The fixed 27-symbol cohort is not survivorship-bias corrected.",
+            "External point-in-time turnover, spread/depth, token identity and supply/unlock gates are not supplied by OHLCV.",
+            "This is an independent implementation, not exact reproduction of the frozen historical executable.",
+        ],
+    }
+    write_json(output_dir / "stage5_oos_summary.json", report)
+    print(json.dumps({
+        "status": report["status"],
+        "events": replay.total_events,
+        "runs": len(replay.runs),
+        "errors": len(replay.errors),
+        "benchmark_issues": replay.benchmark_issue_count,
+        "ledger_sha256": replay.ledger_sha256,
+    }, indent=2))
+    return 0 if replay.complete else 4
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
