@@ -326,6 +326,8 @@ def _require_complete_manifest(datasets: dict, key: tuple[str, str]) -> None:
     if key not in datasets:
         raise ValueError(f"missing dataset {key[0]} {key[1]}")
     _, manifest = datasets[key]
+    if "Binance Vision" not in manifest.source or not manifest.source_artifact_hashes:
+        raise ValueError(f"{key[0]} {key[1]} historical replay requires checksum-verified Binance Vision archive provenance")
     if manifest.gap_count or manifest.leading_missing_candles or manifest.trailing_missing_candles:
         raise ValueError(
             f"{key[0]} {key[1]} requested-range coverage is incomplete "
