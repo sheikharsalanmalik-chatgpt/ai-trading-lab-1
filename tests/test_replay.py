@@ -23,13 +23,13 @@ def history():
     return one_h, four_h
 
 
-def make_signal(one_h, four_h, i, j):
+def make_signal(one_h, four_h, i, j, signal_time_ms=None):
     return SimpleNamespace(
         family="Momentum + Volume Expansion",
         symbol="TESTUSDT",
         signal_index_1h=i,
         signal_index_4h=j,
-        signal_time_ms=four_h[j].open_time,
+        signal_time_ms=one_h[i].close_time + 1 if signal_time_ms is None else signal_time_ms,
         entry_index_1h=i+1,
         entry_time_ms=one_h[i+1].open_time,
         breakout_level=None,
@@ -37,18 +37,14 @@ def make_signal(one_h, four_h, i, j):
 
 
 def manifest(symbol, interval, rows, interval_ms, end_ms, *, complete=True):
-    if interval == "1h":
-        artifact = (("test-1h.zip", "a" * 64),)
-    else:
-        artifact = (("test-4h.zip", "b" * 64),)
-    if not complete:
-        rows = rows[1:]
+    artifact = (("test-" + interval + ".zip", ("a" if interval == "1h" else "b") * 64),)
+    manifest_rows = rows if complete else rows[1:]
     return build_manifest(
         symbol=symbol,
         interval=interval,
         source="Binance Vision test archive",
         retrieved_at_utc="2026-12-30T00:00:00Z",
-        rows=rows,
+        rows=manifest_rows,
         interval_ms=interval_ms,
         requested_start_time_ms=0,
         requested_end_time_ms=end_ms,
@@ -92,6 +88,32 @@ class ReplayOrchestrationTests(unittest.TestCase):
             canonical_event_json(event)
         self.assertTrue(result.ledger_sha256)
 
+    def test_oos_end_is_exclusive_at_completed_signal_close(self):
+        one_h, four_h = history()
+        signals = [
+            make_signal(one_h, four_h, 199, 49, signal_time_ms=250*H1-1),
+            make_signal(one_h, four_h, 203, 50, signal_time_ms=250*H1),
+        ]
+        result = build_symbol_event_ledger(
+            symbol="TESTUSDT",
+            signals=signals,
+            one_h=one_h,
+            four_h=four_h,
+            btc_one_h=one_h,
+            btc_four_h=four_h,
+            eth_one_h=one_h,
+            eth_four_h=four_h,
+            coin_btc_ratio_4h=None,
+            oos_start_ms=0,
+            oos_end_ms=250*H1,
+            horizon_hours=24,
+            slippage_bps_per_side=10,
+            dataset_hash="test-dataset-hash",
+        )
+        self.assertEqual(result.raw_signal_count, 1)
+        self.assertEqual(len(result.events), 1)
+        self.assertEqual(result.events[0].signal_time_ms, 250*H1-1)
+
     def test_cohort_runner_executes_configured_horizon_and_cost_grid(self):
         one_h, four_h = history()
         datasets = {}
@@ -120,11 +142,11 @@ class ReplayOrchestrationTests(unittest.TestCase):
         one_h, four_h = history()
         datasets = {}
         for symbol in ("BTCUSDT", "ETHUSDT", "TESTUSDT"):
-            is_incomplete = symbol == "TESTUSDT"
-            one_rows = one_h[1:] if is_incomplete else one_h
+            incomplete = symbol == "TESTUSDT"
+            one_rows = one_h[1:] if incomplete else one_h
             datasets[(symbol, "1h")] = (
                 one_rows,
-                manifest(symbol, "1h", one_h, H1, 250*H1, complete=not is_incomplete),
+                manifest(symbol, "1h", one_h, H1, 250*H1, complete=not incomplete),
             )
             datasets[(symbol, "4h")] = (
                 four_h,
