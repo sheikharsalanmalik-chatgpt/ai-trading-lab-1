@@ -1,6 +1,6 @@
 import unittest
 
-from atl_replay.ingestion import BinanceRetrievalError, FROZEN_COHORT, fetch_history, ingest_cohort, split_contiguous_segments
+from atl_replay.ingestion import BinanceRetrievalError, FROZEN_COHORT, fetch_history, ingest_api_cohort, split_contiguous_segments
 
 
 H1 = 3_600_000
@@ -72,7 +72,7 @@ class IngestionTests(unittest.TestCase):
                 raise RuntimeError("simulated source failure")
             return [raw(0)]
 
-        result = ingest_cohort(
+        result = ingest_api_cohort(
             0, H1, "2026-12-30T00:00:00Z",
             symbols=("TESTUSDT",),
             page_fetcher=page_fetcher,
