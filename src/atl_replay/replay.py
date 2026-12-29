@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 from typing import Sequence
 
 from .engine import Candle, atr, ema, regime_4h, validate_candles
 from .execution import apply_entry_cooldown, simulate_family_trade
 from .ledger import ReplayEvent, ledger_sha256
 from .signals import Signal, generate_signals
+from .ingestion import FROZEN_COHORT
 
 
 @dataclass(frozen=True)
@@ -232,4 +235,136 @@ def run_symbol_replay(
         slippage_bps_per_side=slippage_bps_per_side,
         dataset_hash=dataset_hash,
         fee_bps_per_side=fee_bps_per_side,
+    )
+
+
+
+@dataclass(frozen=True)
+class CohortReplayResult:
+    symbols: tuple[str, ...]
+    runs: tuple[SymbolReplayResult, ...]
+    errors: tuple[dict, ...]
+    total_events: int
+    benchmark_issue_count: int
+    ledger_sha256: str
+
+    @property
+    def complete(self) -> bool:
+        return not self.errors and self.benchmark_issue_count == 0
+
+
+def _manifest_hash(datasets: dict, keys: Sequence[tuple[str, str]]) -> str:
+    items = []
+    for key in sorted(keys):
+        if key not in datasets:
+            raise ValueError(f"missing dataset manifest for {key[0]} {key[1]}")
+        _, manifest = datasets[key]
+        items.append((key[0], key[1], manifest.manifest_sha256))
+    encoded = json.dumps(items, separators=(",", ":"), ensure_ascii=True).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _coin_btc_ratio(asset_four_h: Sequence[Candle], btc_four_h: Sequence[Candle]) -> list[float | None]:
+    btc_by_close = {c.close_time: c.close for c in btc_four_h}
+    return [
+        c.close / btc_by_close[c.close_time]
+        if c.close_time in btc_by_close and btc_by_close[c.close_time] > 0
+        else None
+        for c in asset_four_h
+    ]
+
+
+def run_cohort_replay(
+    cohort_data,
+    *,
+    oos_start_ms: int,
+    oos_end_ms: int,
+    horizons: Sequence[int] = (24, 336),
+    slippage_scenarios: Sequence[int] = (5, 10, 20),
+    fee_bps_per_side: int = 10,
+    symbols: Sequence[str] | None = None,
+) -> CohortReplayResult:
+    """Run every symbol independently across both horizons and three costs.
+
+    The function accepts the in-memory result from ingest_cohort. No raw
+    candles are written to storage. Any missing/gapped dataset is surfaced as
+    a symbol-level error and never silently skipped.
+    """
+    datasets = cohort_data.datasets if hasattr(cohort_data, "datasets") else cohort_data
+    symbol_list = tuple(symbols or getattr(cohort_data, "symbols", FROZEN_COHORT))
+    if not symbol_list or len(set(symbol_list)) != len(symbol_list):
+        raise ValueError("symbols must be a nonempty unique sequence")
+    if tuple(horizons) == () or any(h not in (24, 336) for h in horizons):
+        raise ValueError("horizons must contain 24 and/or 336")
+    if tuple(slippage_scenarios) == () or any(s not in (5, 10, 20) for s in slippage_scenarios):
+        raise ValueError("slippage_scenarios must contain 5, 10 and/or 20")
+    if fee_bps_per_side != 10:
+        raise ValueError("v0.2 requires 10 bps taker fee per side")
+
+    required_benchmarks = ("BTCUSDT", "ETHUSDT")
+    for benchmark in required_benchmarks:
+        for interval in ("1h", "4h"):
+            if (benchmark, interval) not in datasets:
+                raise ValueError(f"missing required benchmark dataset {benchmark} {interval}")
+    btc_one_h = datasets[("BTCUSDT", "1h")][0]
+    btc_four_h = datasets[("BTCUSDT", "4h")][0]
+    eth_one_h = datasets[("ETHUSDT", "1h")][0]
+    eth_four_h = datasets[("ETHUSDT", "4h")][0]
+
+    runs: list[SymbolReplayResult] = []
+    errors = []
+    for symbol in symbol_list:
+        try:
+            one_h, _ = datasets[(symbol, "1h")]
+            four_h, _ = datasets[(symbol, "4h")]
+            ratio = _coin_btc_ratio(four_h, btc_four_h)
+            if any(value is None for value in ratio):
+                raise ValueError("BTC 4h benchmark candles are not aligned to every asset 4h candle")
+            # generate_signals validates contiguous inputs and exact close alignment.
+            signals = generate_signals(symbol, one_h, four_h, btc_four_h, eth_four_h)
+            hash_keys = [
+                (symbol, "1h"), (symbol, "4h"),
+                ("BTCUSDT", "1h"), ("BTCUSDT", "4h"),
+                ("ETHUSDT", "1h"), ("ETHUSDT", "4h"),
+            ]
+            data_hash = _manifest_hash(datasets, hash_keys)
+            for horizon in horizons:
+                for slippage in slippage_scenarios:
+                    runs.append(build_symbol_event_ledger(
+                        symbol=symbol,
+                        signals=signals,
+                        one_h=one_h,
+                        four_h=four_h,
+                        btc_one_h=btc_one_h,
+                        btc_four_h=btc_four_h,
+                        eth_one_h=eth_one_h,
+                        eth_four_h=eth_four_h,
+                        coin_btc_ratio_4h=ratio,
+                        oos_start_ms=oos_start_ms,
+                        oos_end_ms=oos_end_ms,
+                        horizon_hours=horizon,
+                        slippage_bps_per_side=slippage,
+                        dataset_hash=data_hash,
+                        fee_bps_per_side=fee_bps_per_side,
+                    ))
+        except Exception as exc:
+            errors.append({
+                "symbol": symbol,
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            })
+
+    all_events = [
+        event
+        for run in sorted(runs, key=lambda r: (r.symbol, r.horizon_hours, r.slippage_bps_per_side))
+        for event in run.events
+    ]
+    combined_hash = ledger_sha256(all_events)
+    return CohortReplayResult(
+        symbols=symbol_list,
+        runs=tuple(runs),
+        errors=tuple(errors),
+        total_events=len(all_events),
+        benchmark_issue_count=sum(len(run.benchmark_issues) for run in runs),
+        ledger_sha256=combined_hash,
     )
