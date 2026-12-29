@@ -28,7 +28,7 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 ## Remaining blockers
 
 1. Retrieve and validate complete 1h/4h Binance Vision history for all 27 symbols, including sufficient indicator pre-roll and post-window exit candles. Preserve every manifest and coverage issue.
-2. Execute all ten family/horizon variants over the frozen OOS signal window. The 14-day maturity boundary is 2026-12-31 08:00 UTC; affected events remain pending until their required exit candles exist.
+2. Execute all ten family/horizon variants over the frozen OOS signal window. The last eligible synchronized signal close is 2026-12-17 08:00 UTC; its 14-day deadline is 2026-12-31 08:00 UTC. The execution rule requires the first completed 1h candle at/after that deadline, which closes at 09:00 UTC. The 4h series stops at its last completed 08:00 UTC boundary. Affected events remain pending until the required exit candle and archive are available.
 3. Produce full event-level outputs and 30/40/60 bps cost sensitivity, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event-cluster analysis.
 4. Reconcile event-level differences against immutable frozen aggregate records. Do not force-match or overwrite historical records.
 5. Complete rolling chronological walk-forward validation using the approved 12-month history and 6-month development / 1-month validation / 1-month test windows, advancing monthly. Cohort history limitations must be surfaced, not concealed.
