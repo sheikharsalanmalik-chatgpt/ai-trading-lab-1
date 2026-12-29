@@ -63,6 +63,9 @@ class ReplayOrchestrationTests(unittest.TestCase):
         self.assertEqual([e.status for e in result.events], ["CLOSED", "REJECTED"])
         self.assertEqual(result.events[0].btc_benchmark_return, 0.0)
         self.assertEqual(result.events[0].eth_benchmark_return, 0.0)
+        self.assertEqual(result.events[0].signal_context["signal_index_1h"], 199)
+        self.assertEqual(result.events[0].signal_context["signal_index_4h"], 49)
+        self.assertEqual(result.events[0].signal_context["relative_volume_1h_4v16"], 1.0)
         self.assertEqual(result.events[1].rejection_reason, "WITHIN_24H_OF_PREVIOUS_ACCEPTED_ENTRY")
         for event in result.events:
             canonical_event_json(event)
