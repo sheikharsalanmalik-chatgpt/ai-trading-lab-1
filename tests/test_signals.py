@@ -12,11 +12,12 @@ def flat_series(n, interval_ms, price=100.0, volume=1000.0):
 
 
 class SignalEngineTests(unittest.TestCase):
-    def test_common_signal_timestamp_uses_4h_candle_open(self):
+    def test_common_signal_timestamp_uses_completed_close_boundary(self):
         h1 = flat_series(5, 3_600_000)
         h4 = flat_series(1, 14_400_000)
         signal = _make_signal("Test", "TESTUSDT", h1, h4, 3, 0)
-        self.assertEqual(signal.signal_time_ms, h4[0].open_time)
+        self.assertEqual(signal.signal_time_ms, h1[3].close_time + 1)
+        self.assertEqual(signal.signal_time_ms, h4[0].close_time + 1)
         self.assertEqual(signal.entry_time_ms, h1[4].open_time)
 
     def test_flat_market_emits_no_signals(self):
