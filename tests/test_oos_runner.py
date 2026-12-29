@@ -75,6 +75,6 @@ def test_final_archive_preflight_reports_missing_sidecars():
         return None if calls == 1 else b"b" * 64
 
     unavailable = check_final_daily_archives(archive_fetcher=missing_one)
-    assert len(calls) == 54
+    assert calls == 54
     assert len(unavailable) == 1
     assert unavailable[0]["reason"] == "checksum_not_published"
