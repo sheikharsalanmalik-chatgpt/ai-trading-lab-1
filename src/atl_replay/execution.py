@@ -56,6 +56,8 @@ def simulate_family_trade(
     if family == "Market-Relative Strength":
         if coin_btc_ratio_4h is None or len(coin_btc_ratio_4h) != len(four_h):
             return {"status": "REJECTED", "reason": "MISSING_RELATIVE_RATIO_DATA"}
+        if any(x is None or x <= 0 for x in coin_btc_ratio_4h):
+            return {"status": "REJECTED", "reason": "INVALID_RELATIVE_RATIO_DATA"}
 
     atr1 = atr(one_h, 14)
     ema20_1 = ema([c.close for c in one_h], 20)
