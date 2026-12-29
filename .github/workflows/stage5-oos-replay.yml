@@ -1,0 +1,35 @@
+name: Stage 5 frozen OOS replay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  independent-oos-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Check out approved replay branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install replay package
+        run: python -m pip install -e .
+
+      - name: Retrieve and validate Binance Vision cohort, then replay
+        run: python scripts/run_stage5_oos.py --output-dir stage5-output
+
+      - name: Upload compact reports and event ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage5-independent-replay-v0.2
+          path: stage5-output/
+          if-no-files-found: warn
+          retention-days: 14
