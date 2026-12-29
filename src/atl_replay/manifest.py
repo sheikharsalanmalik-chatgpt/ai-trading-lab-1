@@ -38,7 +38,8 @@ def build_manifest(
 ) -> DatasetManifest:
     if not all((symbol, interval, source, retrieved_at_utc)):
         raise ValueError("symbol, interval, source and retrieved_at_utc are required")
-    candles, gaps = validate_candles(rows, interval_ms)
+    candles, detected_gaps = validate_candles(rows, interval_ms)
+    gaps = tuple(detected_gaps)
     content_hash = dataset_sha256(candles)
     payload = {
         "schema_version": "1",
