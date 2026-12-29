@@ -200,8 +200,9 @@ def generate_signals(
                     if not completed_4h:
                         break
                     retest_j = completed_4h[-1]
+                    # OOS boundary uses the retest candle's completed UTC close.
                     out.append(Signal(
-                        "Breakout Confirmation", symbol, candle.open_time,
+                        "Breakout Confirmation", symbol, candle.close_time + 1,
                         retest_i, retest_j, entry_i, one_h[entry_i].open_time, level
                     ))
                 break
@@ -214,5 +215,7 @@ def generate_signals(
 
 def _make_signal(family, symbol, one_h, four_h, i, j):
     entry_i = i + 1
-    # The common 1h/4h close is identified by the 4h candle-open timestamp.
-    return Signal(family, symbol, four_h[j].open_time, i, j, entry_i, one_h[entry_i].open_time)
+    # Signal is timestamped at the synchronized completed-candle close boundary,
+    # not at the 4h candle's opening timestamp.
+    signal_close_ms = one_h[i].close_time + 1
+    return Signal(family, symbol, signal_close_ms, i, j, entry_i, one_h[entry_i].open_time)
