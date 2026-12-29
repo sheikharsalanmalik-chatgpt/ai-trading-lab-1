@@ -252,6 +252,7 @@ def build_symbol_event_ledger(
             btc_benchmark_return=btc_benchmark,
             eth_benchmark_return=eth_benchmark,
             dataset_hash=dataset_hash,
+            r_multiple=result.get("r_multiple"),
             signal_context=signal_context,
         ))
 
