@@ -1,32 +1,45 @@
 # Stage 5 implementation checkpoint: Independent Replay v0.2
 
-Date: 2026-12-30 UTC
+Date: 2026-12-30 UTC  
 Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Families v1.0.
 
 ## Delivered in repository
 
 - Python package scaffold, version 0.2.0.
-- Completed-candle data model and Binance kline row parser.
-- OHLC, duplicate timestamp and interval-gap validation.
-- SMA-seeded EMA, Wilder ATR(14), Wilder RSI(14).
-- Quote-volume relative-volume calculation (4 recent / preceding 16).
-- BTC 4h trend regime and historical volatility-rank primitive.
-- Multiplicative fee/slippage net-return calculation.
-- Long trade stop/target/time-exit primitive with stop-first same-candle precedence and explicit maturity-pending state.
-- Dataset SHA-256 helper and basic summary metrics.
-- Eight unit tests passed locally on 2026-12-30 before commit.
+- Completed-candle Binance kline parsing and OHLC, duplicate-timestamp and interval-gap validation.
+- SMA-seeded EMA, Wilder ATR(14), Wilder RSI(14), quote-volume RV (4 recent / preceding 16), BTC 4h trend regime and historical volatility-rank primitives.
+- Five Spot-long family signal generators, including the breakout-retest state machine, implemented against the frozen v1.0 entry conditions.
+- Binance Vision monthly/daily historical archive ingestion with SHA-256 sidecar verification, post-2025 microsecond timestamp normalization, provenance manifests and explicit missing-archive/gap reporting.
+- Separate Binance REST adapter retained for API Market Data Terms use; it is not the historical replay source.
+- Family-aware execution: 10-bar rolling-low stop proxy minus 0.25 ATR, >1 ATR entry-gap rejection, 2R target, family failure exits, stop-first same-candle precedence, 24h per-symbol/per-family cooldown and maturity-pending state.
+- Symbol-level replay orchestration, event-level canonical ledger serialization and SHA-256 integrity hash, benchmark alignment and regime/context capture.
+- GitHub Actions component-test workflow. Latest verified hosted run: 42 tests passed (run 52601915942, 29 Dec 2026).
+- The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
 
-- Family-specific signal generation and breakout-retest state machine.
-- Complete 27-symbol 1h/4h raw datasets, pre-roll, post-window exits and dataset manifests.
-- All ten family/horizon replay runs and full event ledger.
-- 30/40/60 bps sensitivity, benchmark matching, regime attribution, clustering and symbol contribution.
-- Approved chronological walk-forward validation.
-- Historical point-in-time universe and delisted-asset survivorship correction.
-- Portfolio max drawdown and concentration under a fully specified portfolio simulation model.
-- Independent execution of the committed code in CI or a reproducible hosted runner.
+- Full 27-symbol Binance Vision history for the approved interval, with sufficient pre-roll and post-window exit coverage. No complete cohort dataset or dataset manifest set has been produced.
+- Ten completed family/horizon replay variants over all 27 symbols, including retained accepted, rejected, closed and maturity-pending events.
+- Independent result summaries and validation of 30/40/60 bps round-trip cost scenarios, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event clustering.
+- Reconciliation of independent event-level results against the immutable frozen aggregate records. Do not force-match or overwrite historical results.
+- Approved rolling chronological walk-forward validation (12 months of 1h and 4h history; rolling 6-month development / 1-month validation / 1-month test windows, advancing monthly).
+- Historical point-in-time universe and delisted-asset survivorship controls. The fixed 27-symbol cohort alone is not survivorship-bias correction.
+- Portfolio maximum drawdown and concentration under the approved simulation-only 3% planned risk per position / maximum 2 concurrent positions / 6% combined planned risk policy. The $500 accounting record is not assumed to be the risk-policy equity base.
+- Final 14-day maturity: the controlling data boundary is 2026-12-31 08:00 UTC. Until that boundary and required exit candles are available, affected swing events must remain MATURITY_PENDING.
+- Independent review of signal timestamp alignment, breakout retest behavior and end-to-end cohort replay outputs. Component tests passing do not validate performance.
+
+## Frozen scope and guardrails
+
+- Binance Spot, long-only, 27-symbol approved cohort.
+- OOS signal window: 2026-10-18 12:00 UTC inclusive to 2026-12-17 12:00 UTC exclusive.
+- Post-window candles may resolve exits only for signals generated inside the frozen OOS window.
+- Ten family/horizon variants: five frozen families x 24h and 14-day maximum holding horizons.
+- Cost cases: 30 / 40 / 60 bps round trip (10 bps taker fee per side plus 5 / 10 / 20 bps slippage per side).
+- No parameter tuning, threshold relaxation, strategy rule changes or selection based on OOS results.
+- Original v1.0 rules and historical aggregate records remain immutable.
+- No paper trading, live trading, leverage, exchange account connections or order execution.
+- Separate Rapid Gainers Scanner is out of scope and must not be modified.
 
 ## Decision
 
-Stage 5 remains **IN PROGRESS / NOT PASSED**. No strategy qualifies. Paper gate remains closed. This repository scaffold is a partial engineering deliverable, not a performance validation result. No frozen rulebook or historical aggregate record was modified. No scanner or trading execution system was touched.
+Stage 5 remains **IN PROGRESS / NOT PASSED**. No strategy qualifies. The paper gate remains closed. The repository is an implemented and unit-tested replay foundation, not a completed historical performance validation.
