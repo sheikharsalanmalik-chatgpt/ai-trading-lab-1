@@ -422,9 +422,12 @@ class PolicyEvaluator:
                 if request.external_processor is not None and request.external_processor not in source_policy.allowed_external_processors:
                     return self._decision(request, DecisionStatus.NEEDS_REVIEW, "EXTERNAL_PROCESSOR_NOT_APPROVED", evaluated_at, trusted_role, warnings)
 
-        if request.operation in ("REVIEW", "APPROVE"):
+        if request.operation == "REVIEW":
             if resource.proposer_subject_id == request.subject_id or resource.owner_subject_id == request.subject_id:
                 return self._decision(request, DecisionStatus.DENY, "SEPARATION_OF_DUTIES_VIOLATION", evaluated_at, trusted_role, warnings)
+        if request.operation == "APPROVE":
+            # The authenticated human approval UI is not connected in this POC.
+            return self._decision(request, DecisionStatus.NEEDS_REVIEW, "HUMAN_APPROVAL_ADAPTER_NOT_PROVISIONED", evaluated_at, trusted_role, warnings)
 
         requires_approval = (
             request.operation == "APPROVE"
@@ -440,8 +443,9 @@ class PolicyEvaluator:
             grant_expiry = _utc(grant.expires_at_utc)
             if (
                 not grant.approved
-                or grant.approved_by_subject_id != request.subject_id
-                or grant.requestor_subject_id == grant.approved_by_subject_id
+                or grant.approved_by_subject_id == request.subject_id
+                or self.identity_roles.get(grant.approved_by_subject_id) != "human_owner"
+                or grant.requestor_subject_id != request.subject_id
                 or grant.operation != request.operation
                 or grant.resource_type != request.resource_type
                 or grant.resource_id != request.resource_id
