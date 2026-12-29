@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 from atl_replay.engine import Candle, validate_candles
 from atl_replay.ledger import canonical_event_json
-from atl_replay.replay import build_symbol_event_ledger
+from atl_replay.manifest import build_manifest
+from atl_replay.replay import build_symbol_event_ledger, run_cohort_replay
 
 
 H1 = 3_600_000
@@ -70,6 +71,74 @@ class ReplayOrchestrationTests(unittest.TestCase):
         for event in result.events:
             canonical_event_json(event)
         self.assertTrue(result.ledger_sha256)
+
+    def test_cohort_runner_executes_configured_horizon_and_cost_grid(self):
+        one_h, four_h = history()
+        datasets = {}
+        for symbol in ("BTCUSDT", "ETHUSDT", "TESTUSDT"):
+            datasets[(symbol, "1h")] = (
+                one_h,
+                build_manifest(
+                    symbol=symbol, interval="1h", source="test",
+                    retrieved_at_utc="2026-12-30T00:00:00Z",
+                    rows=one_h, interval_ms=H1,
+                    requested_start_time_ms=0, requested_end_time_ms=250*H1,
+                ),
+            )
+            datasets[(symbol, "4h")] = (
+                four_h,
+                build_manifest(
+                    symbol=symbol, interval="4h", source="test",
+                    retrieved_at_utc="2026-12-30T00:00:00Z",
+                    rows=four_h, interval_ms=H4,
+                    requested_start_time_ms=0, requested_end_time_ms=65*H4,
+                ),
+            )
+        result = run_cohort_replay(
+            datasets,
+            symbols=("TESTUSDT",),
+            oos_start_ms=0,
+            oos_end_ms=250*H1,
+            horizons=(24,),
+            slippage_scenarios=(10,),
+        )
+        self.assertTrue(result.complete)
+        self.assertEqual(len(result.runs), 1)
+        self.assertEqual(result.total_events, 0)
+
+    def test_cohort_runner_blocks_incomplete_requested_range(self):
+        one_h, four_h = history()
+        datasets = {}
+        for symbol in ("BTCUSDT", "ETHUSDT", "TESTUSDT"):
+            rows = one_h[1:] if symbol == "TESTUSDT" else one_h
+            datasets[(symbol, "1h")] = (
+                rows,
+                build_manifest(
+                    symbol=symbol, interval="1h", source="test",
+                    retrieved_at_utc="2026-12-30T00:00:00Z",
+                    rows=rows, interval_ms=H1,
+                    requested_start_time_ms=0, requested_end_time_ms=250*H1,
+                ),
+            )
+            datasets[(symbol, "4h")] = (
+                four_h,
+                build_manifest(
+                    symbol=symbol, interval="4h", source="test",
+                    retrieved_at_utc="2026-12-30T00:00:00Z",
+                    rows=four_h, interval_ms=H4,
+                    requested_start_time_ms=0, requested_end_time_ms=65*H4,
+                ),
+            )
+        result = run_cohort_replay(
+            datasets,
+            symbols=("TESTUSDT",),
+            oos_start_ms=0,
+            oos_end_ms=250*H1,
+            horizons=(24,),
+            slippage_scenarios=(10,),
+        )
+        self.assertFalse(result.complete)
+        self.assertIn("requested-range coverage is incomplete", result.errors[0]["message"])
 
     def test_rejects_gapped_benchmark_history(self):
         one_h, four_h = history()
