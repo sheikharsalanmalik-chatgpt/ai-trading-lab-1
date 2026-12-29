@@ -1,0 +1,231 @@
+"""Symbol-level replay orchestration and event-ledger construction."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+from .engine import Candle, atr, ema, regime_4h, validate_candles
+from .execution import apply_entry_cooldown, simulate_family_trade
+from .ledger import ReplayEvent, ledger_sha256
+from .signals import Signal, generate_signals
+
+
+@dataclass(frozen=True)
+class SymbolReplayResult:
+    symbol: str
+    horizon_hours: int
+    slippage_bps_per_side: int
+    raw_signal_count: int
+    cooldown_rejected_count: int
+    events: tuple[ReplayEvent, ...]
+    benchmark_issues: tuple[dict, ...]
+    ledger_sha256: str
+
+
+def _contiguous(rows: Sequence[Candle], interval_ms: int, label: str) -> list[Candle]:
+    candles, gaps = validate_candles(rows, interval_ms)
+    if gaps:
+        raise ValueError(f"{label} history contains gaps; split and replay contiguous segments separately")
+    if not candles:
+        raise ValueError(f"{label} history is empty")
+    return candles
+
+
+def _benchmark_return(
+    candles: Sequence[Candle],
+    entry_time_ms: int,
+    exit_close_time_ms: int,
+) -> float | None:
+    entry = next((c for c in candles if c.open_time == entry_time_ms), None)
+    exit_candle = next((c for c in candles if c.close_time == exit_close_time_ms), None)
+    if entry is None or exit_candle is None or entry.open <= 0:
+        return None
+    return exit_candle.close / entry.open - 1.0
+
+
+def build_symbol_event_ledger(
+    *,
+    symbol: str,
+    signals: Sequence[Signal],
+    one_h: Sequence[Candle],
+    four_h: Sequence[Candle],
+    btc_one_h: Sequence[Candle],
+    btc_four_h: Sequence[Candle],
+    eth_one_h: Sequence[Candle],
+    eth_four_h: Sequence[Candle],
+    coin_btc_ratio_4h: Sequence[float | None] | None,
+    oos_start_ms: int,
+    oos_end_ms: int,
+    horizon_hours: int,
+    slippage_bps_per_side: int,
+    dataset_hash: str,
+    fee_bps_per_side: int = 10,
+) -> SymbolReplayResult:
+    """Convert all in-window raw signals into retained trade/rejection events."""
+    if horizon_hours not in (24, 336):
+        raise ValueError("horizon_hours must be 24 or 336")
+    if not dataset_hash:
+        raise ValueError("dataset_hash is required")
+    if oos_end_ms <= oos_start_ms:
+        raise ValueError("OOS window must have positive duration")
+
+    one_h = _contiguous(one_h, 3_600_000, "asset 1h")
+    four_h = _contiguous(four_h, 14_400_000, "asset 4h")
+    btc_one_h = _contiguous(btc_one_h, 3_600_000, "BTC 1h")
+    btc_four_h = _contiguous(btc_four_h, 14_400_000, "BTC 4h")
+    eth_one_h = _contiguous(eth_one_h, 3_600_000, "ETH 1h")
+    eth_four_h = _contiguous(eth_four_h, 14_400_000, "ETH 4h")
+
+    in_window = [
+        s for s in signals
+        if s.symbol == symbol and oos_start_ms <= s.signal_time_ms < oos_end_ms
+    ]
+    decisions = apply_entry_cooldown(in_window)
+    btc_ema50 = ema([c.close for c in btc_four_h], 50)
+    btc_atr14 = atr(btc_four_h, 14)
+    asset_ema50 = ema([c.close for c in four_h], 50)
+    asset_atr14 = atr(four_h, 14)
+    btc_close_to_index = {c.close_time: i for i, c in enumerate(btc_four_h)}
+    asset_close_to_index = {c.close_time: i for i, c in enumerate(four_h)}
+    events: list[ReplayEvent] = []
+    benchmark_issues = []
+
+    for decision in decisions:
+        signal = decision["signal"]
+        entry_index = signal.entry_index_1h
+        candidate_entry = (
+            one_h[entry_index].open
+            if 0 <= entry_index < len(one_h)
+            else None
+        )
+        signal_close_time = one_h[signal.signal_index_1h].close_time
+        asset_idx = max(
+            (i for close_time, i in asset_close_to_index.items() if close_time <= signal_close_time),
+            default=None,
+        )
+        btc_idx = max(
+            (i for close_time, i in btc_close_to_index.items() if close_time <= signal_close_time),
+            default=None,
+        )
+        btc_regime = (
+            regime_4h(btc_four_h, btc_idx, btc_ema50, btc_atr14)[0]
+            if btc_idx is not None else None
+        )
+        asset_volatility = (
+            regime_4h(four_h, asset_idx, asset_ema50, asset_atr14)[1]
+            if asset_idx is not None else None
+        )
+
+        if decision["status"] == "COOLDOWN_REJECTED":
+            result = {"status": "REJECTED", "reason": decision["reason"]}
+        else:
+            result = simulate_family_trade(
+                one_h,
+                four_h,
+                signal,
+                family=signal.family,
+                horizon_bars=horizon_hours,
+                slippage_bps=slippage_bps_per_side,
+                fee_bps_per_side=fee_bps_per_side,
+                coin_btc_ratio_4h=coin_btc_ratio_4h,
+            )
+
+        status = result["status"]
+        exit_index = result.get("exit_index")
+        exit_time_ms = one_h[exit_index].close_time if status == "CLOSED" else None
+        btc_benchmark = eth_benchmark = None
+        if status == "CLOSED":
+            btc_benchmark = _benchmark_return(
+                btc_one_h, signal.entry_time_ms, exit_time_ms
+            )
+            eth_benchmark = _benchmark_return(
+                eth_one_h, signal.entry_time_ms, exit_time_ms
+            )
+            if btc_benchmark is None or eth_benchmark is None:
+                benchmark_issues.append({
+                    "symbol": symbol,
+                    "family": signal.family,
+                    "signal_time_ms": signal.signal_time_ms,
+                    "entry_time_ms": signal.entry_time_ms,
+                    "exit_time_ms": exit_time_ms,
+                    "btc_missing": btc_benchmark is None,
+                    "eth_missing": eth_benchmark is None,
+                })
+
+        events.append(ReplayEvent(
+            replay_version="0.2",
+            family=signal.family,
+            horizon_hours=horizon_hours,
+            symbol=symbol,
+            signal_time_ms=signal.signal_time_ms,
+            entry_time_ms=signal.entry_time_ms,
+            exit_time_ms=exit_time_ms,
+            status=status,
+            rejection_reason=result.get("reason") if status == "REJECTED" else None,
+            raw_entry=result.get("raw_entry", candidate_entry),
+            raw_exit=result.get("raw_exit"),
+            stop=result.get("stop"),
+            target=result.get("target"),
+            exit_reason=result.get("exit_reason"),
+            gross_return=result.get("gross_return"),
+            net_return=result.get("net_return"),
+            fee_bps_per_side=fee_bps_per_side,
+            slippage_bps_per_side=slippage_bps_per_side,
+            btc_regime=btc_regime,
+            asset_volatility_regime=asset_volatility,
+            btc_benchmark_return=btc_benchmark,
+            eth_benchmark_return=eth_benchmark,
+            dataset_hash=dataset_hash,
+        ))
+
+    events.sort(key=lambda e: (e.signal_time_ms, e.family, e.symbol))
+    return SymbolReplayResult(
+        symbol=symbol,
+        horizon_hours=horizon_hours,
+        slippage_bps_per_side=slippage_bps_per_side,
+        raw_signal_count=len(in_window),
+        cooldown_rejected_count=sum(e.status == "REJECTED" and e.rejection_reason == "WITHIN_24H_OF_PREVIOUS_ACCEPTED_ENTRY" for e in events),
+        events=tuple(events),
+        benchmark_issues=tuple(benchmark_issues),
+        ledger_sha256=ledger_sha256(events),
+    )
+
+
+def run_symbol_replay(
+    *,
+    symbol: str,
+    one_h: Sequence[Candle],
+    four_h: Sequence[Candle],
+    btc_one_h: Sequence[Candle],
+    btc_four_h: Sequence[Candle],
+    eth_one_h: Sequence[Candle],
+    eth_four_h: Sequence[Candle],
+    coin_btc_ratio_4h: Sequence[float | None] | None,
+    oos_start_ms: int,
+    oos_end_ms: int,
+    horizon_hours: int,
+    slippage_bps_per_side: int,
+    dataset_hash: str,
+    fee_bps_per_side: int = 10,
+) -> SymbolReplayResult:
+    """Generate frozen family signals, then build a symbol-level event ledger."""
+    signals = generate_signals(
+        symbol, one_h, four_h, btc_four_h, eth_four_h
+    )
+    return build_symbol_event_ledger(
+        symbol=symbol,
+        signals=signals,
+        one_h=one_h,
+        four_h=four_h,
+        btc_one_h=btc_one_h,
+        btc_four_h=btc_four_h,
+        eth_one_h=eth_one_h,
+        eth_four_h=eth_four_h,
+        coin_btc_ratio_4h=coin_btc_ratio_4h,
+        oos_start_ms=oos_start_ms,
+        oos_end_ms=oos_end_ms,
+        horizon_hours=horizon_hours,
+        slippage_bps_per_side=slippage_bps_per_side,
+        dataset_hash=dataset_hash,
+        fee_bps_per_side=fee_bps_per_side,
+    )
