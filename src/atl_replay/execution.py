@@ -154,3 +154,32 @@ def simulate_family_trade(
         "target": target,
         "reason": "REQUIRED_HORIZON_EXIT_CANDLE_NOT_AVAILABLE",
     }
+
+
+def apply_entry_cooldown(signals: Sequence, cooldown_ms: int = 24 * 60 * 60 * 1000) -> list[dict]:
+    """Return every raw signal with an explicit accepted/cooldown-rejected decision."""
+    if cooldown_ms < 0:
+        raise ValueError("cooldown_ms must be nonnegative")
+    ordered = sorted(
+        signals,
+        key=lambda s: (s.entry_time_ms, s.symbol, s.family, s.signal_time_ms),
+    )
+    last_accepted: dict[tuple[str, str], int] = {}
+    decisions = []
+    for signal in ordered:
+        key = (signal.symbol, signal.family)
+        previous = last_accepted.get(key)
+        if previous is not None and signal.entry_time_ms - previous < cooldown_ms:
+            decisions.append({
+                "signal": signal,
+                "status": "COOLDOWN_REJECTED",
+                "reason": "WITHIN_24H_OF_PREVIOUS_ACCEPTED_ENTRY",
+            })
+        else:
+            last_accepted[key] = signal.entry_time_ms
+            decisions.append({
+                "signal": signal,
+                "status": "ACCEPTED",
+                "reason": None,
+            })
+    return decisions
