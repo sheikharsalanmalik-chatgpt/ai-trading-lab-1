@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Sequence
 
-from .engine import Candle, atr, ema, regime_4h, validate_candles
+from .engine import Candle, atr, ema, regime_4h, relative_volume, rsi, validate_candles
 from .execution import apply_entry_cooldown, simulate_family_trade
 from .ledger import ReplayEvent, ledger_sha256
 from .signals import Signal, generate_signals
@@ -45,6 +45,32 @@ def _benchmark_return(
         return None
     return exit_candle.close / entry.open - 1.0
 
+
+
+def _ratio_series(asset: Sequence[Candle], benchmark: Sequence[Candle]) -> list[float | None]:
+    by_close = {c.close_time: c.close for c in benchmark}
+    return [
+        c.close / by_close[c.close_time]
+        if c.close_time in by_close and by_close[c.close_time] > 0
+        else None
+        for c in asset
+    ]
+
+
+def _ratio_stats(values: Sequence[float | None], index: int) -> dict:
+    result = {"return_20": None, "above_sma50": None, "sma50": None}
+    if index < 0 or index >= len(values) or values[index] is None:
+        return result
+    if index >= 20 and values[index - 20] not in (None, 0):
+        window20 = values[index - 20:index + 1]
+        if all(x is not None for x in window20):
+            result["return_20"] = values[index] / values[index - 20] - 1.0
+    if index >= 49:
+        window50 = values[index - 49:index + 1]
+        if all(x is not None for x in window50):
+            result["sma50"] = sum(window50) / 50
+            result["above_sma50"] = values[index] > result["sma50"]
+    return result
 
 def build_symbol_event_ledger(
     *,
@@ -92,6 +118,14 @@ def build_symbol_event_ledger(
     btc_atr14 = atr(btc_four_h, 14)
     asset_ema50 = ema([c.close for c in four_h], 50)
     asset_atr14 = atr(four_h, 14)
+    ema20_1h = ema([c.close for c in one_h], 20)
+    ema50_1h = ema([c.close for c in one_h], 50)
+    ema20_4h = ema([c.close for c in four_h], 20)
+    ema50_4h = ema([c.close for c in four_h], 50)
+    atr14_1h = atr(one_h, 14)
+    rsi14_1h = rsi([c.close for c in one_h], 14)
+    btc_ratio = list(coin_btc_ratio_4h) if coin_btc_ratio_4h is not None else _ratio_series(four_h, btc_four_h)
+    eth_ratio = _ratio_series(four_h, eth_four_h)
     btc_close_to_index = {c.close_time: i for i, c in enumerate(btc_four_h)}
     asset_close_to_index = {c.close_time: i for i, c in enumerate(four_h)}
     events: list[ReplayEvent] = []
@@ -122,6 +156,40 @@ def build_symbol_event_ledger(
             regime_4h(four_h, asset_idx, asset_ema50, asset_atr14)[1]
             if asset_idx is not None else None
         )
+
+        ratio_btc_stats = _ratio_stats(btc_ratio, asset_idx) if asset_idx is not None else {}
+        ratio_eth_stats = _ratio_stats(eth_ratio, asset_idx) if asset_idx is not None else {}
+        signal_1h = one_h[signal.signal_index_1h]
+        signal_4h = four_h[asset_idx] if asset_idx is not None else None
+        signal_context = {
+            "signal_time_basis": "1h_retest_open" if signal.family == "Breakout Confirmation" else "4h_open_for_synchronized_close",
+            "signal_index_1h": signal.signal_index_1h,
+            "signal_index_4h": asset_idx,
+            "entry_index_1h": signal.entry_index_1h,
+            "signal_1h_open_time_ms": signal_1h.open_time,
+            "signal_1h_close_time_ms": signal_1h.close_time,
+            "signal_1h_ohlc": {"open": signal_1h.open, "high": signal_1h.high, "low": signal_1h.low, "close": signal_1h.close},
+            "signal_4h_open_time_ms": signal_4h.open_time if signal_4h else None,
+            "signal_4h_close_time_ms": signal_4h.close_time if signal_4h else None,
+            "signal_4h_ohlc": {"open": signal_4h.open, "high": signal_4h.high, "low": signal_4h.low, "close": signal_4h.close} if signal_4h else None,
+            "ema20_1h": ema20_1h[signal.signal_index_1h],
+            "ema50_1h": ema50_1h[signal.signal_index_1h],
+            "ema20_4h": ema20_4h[asset_idx] if asset_idx is not None else None,
+            "ema50_4h": ema50_4h[asset_idx] if asset_idx is not None else None,
+            "atr14_1h": atr14_1h[signal.signal_index_1h],
+            "rsi14_1h": rsi14_1h[signal.signal_index_1h],
+            "relative_volume_1h_4v16": relative_volume(one_h, signal.signal_index_1h),
+            "relative_volume_4h_4v16": relative_volume(four_h, asset_idx) if asset_idx is not None else None,
+            "coin_btc_return_20": ratio_btc_stats.get("return_20"),
+            "coin_btc_above_sma50": ratio_btc_stats.get("above_sma50"),
+            "coin_btc_sma50": ratio_btc_stats.get("sma50"),
+            "coin_eth_return_20": ratio_eth_stats.get("return_20"),
+            "coin_eth_above_sma50": ratio_eth_stats.get("above_sma50"),
+            "coin_eth_sma50": ratio_eth_stats.get("sma50"),
+            "breakout_level": signal.breakout_level,
+            "btc_regime": btc_regime,
+            "asset_volatility_regime": asset_volatility,
+        }
 
         if decision["status"] == "COOLDOWN_REJECTED":
             result = {"status": "REJECTED", "reason": decision["reason"]}
@@ -183,6 +251,7 @@ def build_symbol_event_ledger(
             btc_benchmark_return=btc_benchmark,
             eth_benchmark_return=eth_benchmark,
             dataset_hash=dataset_hash,
+            signal_context=signal_context,
         ))
 
     events.sort(key=lambda e: (e.signal_time_ms, e.family, e.symbol))
