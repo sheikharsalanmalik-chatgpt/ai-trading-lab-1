@@ -30,6 +30,13 @@ from .manifest import DatasetManifest, build_manifest
 BASE_URL = "https://data.binance.vision/data/spot"
 
 
+def _aligned_end_ms(end_ms: int, interval_ms: int) -> int:
+    """Return the latest completed-candle boundary at or before end_ms."""
+    if end_ms <= 0 or interval_ms <= 0:
+        raise ValueError("end_ms and interval_ms must be positive")
+    return (end_ms // interval_ms) * interval_ms
+
+
 def download_archive_bytes(
     url: str,
     *,
@@ -242,8 +249,11 @@ def ingest_vision_cohort(
     for symbol in symbol_list:
         for interval in INTERVAL_MS:
             try:
+                interval_end_ms = _aligned_end_ms(end_ms, INTERVAL_MS[interval])
+                if interval_end_ms <= start_ms:
+                    raise ValueError(f"requested range contains no completed {interval} candle")
                 candles, manifest, missing = fetch_vision_history(
-                    symbol, interval, start_ms, end_ms, retrieved_at_utc,
+                    symbol, interval, start_ms, interval_end_ms, retrieved_at_utc,
                     archive_fetcher=throttled_fetch,
                 )
                 datasets[(symbol, interval)] = (candles, manifest)
