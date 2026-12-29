@@ -32,6 +32,7 @@ class ReplayEvent:
     btc_benchmark_return: float | None
     eth_benchmark_return: float | None
     dataset_hash: str
+    r_multiple: float | None = None
     signal_context: dict = field(default_factory=dict)
 
 
