@@ -64,6 +64,10 @@ def build_symbol_event_ledger(
     """Convert all in-window raw signals into retained trade/rejection events."""
     if horizon_hours not in (24, 336):
         raise ValueError("horizon_hours must be 24 or 336")
+    if slippage_bps_per_side not in (5, 10, 20):
+        raise ValueError("slippage_bps_per_side must be 5, 10 or 20")
+    if fee_bps_per_side != 10:
+        raise ValueError("v0.2 requires 10 bps taker fee per side")
     if not dataset_hash:
         raise ValueError("dataset_hash is required")
     if oos_end_ms <= oos_start_ms:
