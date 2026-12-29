@@ -74,6 +74,29 @@ class VisionArchiveTests(unittest.TestCase):
                 archive_fetcher=lambda url: mapping.get(url),
             )
 
+    def test_completed_monthly_archive_is_preferred_for_partial_month_cutoff(self):
+        payload = zip_payload()
+        checksum = hashlib.sha256(payload).hexdigest().encode()
+        monthly = "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
+        daily = "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01-01.zip"
+        mapping = {monthly: payload, monthly + ".CHECKSUM": checksum}
+        requested = []
+
+        def fetch(url):
+            requested.append(url)
+            return mapping.get(url)
+
+        candles, manifest, missing = fetch_vision_history(
+            "BTCUSDT", "1h", OPEN_MS, OPEN_MS + DAY_MS,
+            "2026-12-30T00:00:00Z",
+            archive_fetcher=fetch,
+        )
+        self.assertEqual(len(candles), 1)
+        self.assertTrue(any("/monthly/" in url for url in requested))
+        self.assertFalse(any(url.startswith(daily) for url in requested))
+        self.assertEqual(manifest.source_artifact_hashes[0][0], "BTCUSDT-1h-2025-01.zip")
+        self.assertEqual(missing, ())
+
 
 if __name__ == "__main__":
     unittest.main()
