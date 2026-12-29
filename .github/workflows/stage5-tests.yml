@@ -20,4 +20,4 @@ jobs:
       - name: Install package
         run: python -m pip install -e . pytest
       - name: Run unit tests
-        run: python -m pytest -q
+        run: python -m pytest -q && python scripts/run_stage5_oos.py --help
