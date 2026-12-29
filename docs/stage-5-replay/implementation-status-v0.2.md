@@ -9,7 +9,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Completed-candle Binance kline parsing and OHLC, duplicate-timestamp and interval-gap validation.
 - SMA-seeded EMA, Wilder ATR(14), Wilder RSI(14), quote-volume RV (4 recent / preceding 16), BTC 4h trend regime and historical volatility-rank primitives.
 - Five Spot-long family signal generators, including the breakout-retest state machine, implemented against the frozen v1.0 entry conditions. Signals are now timestamped at the completed UTC close boundary; the exclusive OOS end boundary is tested.
-- Binance Vision monthly/daily historical archive ingestion with SHA-256 sidecar verification, post-2025 microsecond timestamp normalization, provenance manifests and explicit missing-archive/gap reporting.
+- Binance Vision monthly/daily historical archive ingestion with SHA-256 sidecar verification, post-2025 microsecond timestamp normalization, provenance manifests and explicit missing-archive/gap reporting. For an elapsed calendar month, the adapter now prefers its completed monthly archive even when the replay cutoff is mid-month, falling back to daily archives if the monthly file is not yet published. This reduces final-month archive requests without extending the requested candle range.
 - Separate Binance REST adapter retained for API Market Data Terms use; it is not the historical replay source.
 - Family-aware execution: 10-bar rolling-low stop proxy minus 0.25 ATR, >1 ATR entry-gap rejection, 2R target, family failure exits, stop-first same-candle precedence, 24h per-symbol/per-family cooldown and maturity-pending state.
 - Symbol-level replay orchestration, event-level canonical ledger serialization and SHA-256 integrity hash, benchmark alignment and regime/context capture.
@@ -19,7 +19,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Added a controlled manual OOS runner for the frozen 27-symbol cohort. It performs a live preflight of all 54 required final-day (27 symbols x 1h/4h) Binance Vision checksum sidecars, then retrieves and verifies the archives in memory. It fails closed on unavailable archives or incomplete coverage and writes only manifests, event ledger and compact summaries.
 - Added grouped summaries for all 30 family/horizon/cost combinations, including zero-event variants, per-symbol net contribution, BTC/volatility regime breakdown, event-matched BTC/ETH returns and same-day cross-symbol event clusters. Portfolio drawdown is deliberately not inferred.
 - Added a manual GitHub Actions workflow that retains the compact replay artifact for 14 days; raw candles are not committed or retained as artifacts.
-- GitHub Actions component-test workflow. Latest verified hosted run: 46 tests passed (run 52609927566, 29 Dec 2026).
+- GitHub Actions component-test workflow. Latest verified hosted run before the monthly-archive optimization: 48 tests passed (run 52610926180, 29 Dec 2026). The monthly-archive preference regression test is newly added and awaits hosted verification.
 - The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
