@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from .engine import Candle, ema, rsi, relative_volume, rolling_high, validate_candles
+from .engine import Candle, atr, ema, regime_4h, rsi, relative_volume, rolling_high, validate_candles
 
 
 @dataclass(frozen=True)
@@ -100,6 +100,9 @@ def generate_signals(
     rsi_1 = rsi([c.close for c in one_h], 14)
     btc_ratio = _ratio_series(four_h, btc_four_h)
     eth_ratio = _ratio_series(four_h, eth_four_h)
+    btc_ema50 = ema([c.close for c in btc_four_h], 50)
+    btc_atr14 = atr(btc_four_h, 14)
+    btc_by_close = {c.close_time: k for k, c in enumerate(btc_four_h)}
     common = _synchronized(one_h, four_h)
     out: list[Signal] = []
 
@@ -122,7 +125,13 @@ def generate_signals(
             c4.close > e20_4[j] > e50_4[j]
             and c1.close > e20_1[i] and c1.close > e50_1[i]
             and c1.close > prior_1h_high
-            and not _bear_structure(btc_four_h, max(0, min(j, len(btc_four_h)-1)))
+            and c4.close_time in btc_by_close
+            and regime_4h(
+                btc_four_h,
+                btc_by_close[c4.close_time],
+                btc_ema50,
+                btc_atr14,
+            )[0] not in (None, "Bear")
         ):
             out.append(_make_signal("Momentum + Volume Expansion", symbol, one_h, i, j))
 
@@ -145,7 +154,13 @@ def generate_signals(
             if not prior_sync:
                 continue
             _, pk = prior_sync[-1]
-            if four_h[pk].close >= e20_4[pk]:
+            # The frozen v1.0 rule requires no completed 4h close below EMA20
+            # throughout the pullback-to-reclaim interval, not just at one bar.
+            interval = range(pk, j + 1)
+            if all(
+                e20_4[m] is not None and four_h[m].close >= e20_4[m]
+                for m in interval
+            ):
                 touched = True
                 break
         prev_three_high = rolling_high([x.high for x in one_h], i, 3)
