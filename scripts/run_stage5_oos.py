@@ -16,7 +16,7 @@ import sys
 
 from atl_replay.ingestion import FROZEN_COHORT
 from atl_replay.execution import FAMILIES
-from atl_replay.vision import ingest_vision_cohort
+from atl_replay.vision import BASE_URL, download_archive_bytes, ingest_vision_cohort
 from atl_replay.replay import run_cohort_replay
 
 
@@ -27,7 +27,6 @@ HISTORY_START = datetime(2026, 7, 20, 8, 0, tzinfo=UTC)
 # 1h data includes the candle that closes at 09:00 UTC. The 4h ingestion
 # automatically aligns this end down to its last completed 4h boundary (08:00).
 HISTORY_END = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
-FINAL_ARCHIVE_READY_AFTER = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 
 
 def ms(value: datetime) -> int:
@@ -100,6 +99,31 @@ def summarize(events):
     }
 
 
+
+def check_final_daily_archives(*, archive_fetcher=download_archive_bytes):
+    """Check required final-day archive sidecars without downloading candle ZIPs.
+
+    Availability is tested for every frozen symbol and both replay intervals.
+    The full ingestion later downloads each archive and verifies its SHA-256.
+    """
+    final_day = datetime.fromtimestamp((ms(HISTORY_END) - 1) / 1000, UTC).date()
+    missing = []
+    for symbol in FROZEN_COHORT:
+        for interval in ("1h", "4h"):
+            filename = f"{symbol}-{interval}-{final_day:%Y-%m-%d}.zip"
+            url = f"{BASE_URL}/daily/klines/{symbol}/{interval}/{filename}.CHECKSUM"
+            try:
+                payload = archive_fetcher(url)
+                if payload is None:
+                    missing.append({"symbol": symbol, "interval": interval, "url": url, "reason": "checksum_not_published"})
+                    continue
+                digest = payload.decode("utf-8").strip().split()[0]
+                if len(digest) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digest):
+                    missing.append({"symbol": symbol, "interval": interval, "url": url, "reason": "invalid_checksum_sidecar"})
+            except Exception as exc:
+                missing.append({"symbol": symbol, "interval": interval, "url": url, "reason": f"probe_error:{type(exc).__name__}:{exc}"})
+    return missing
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="stage5-output")
@@ -110,19 +134,16 @@ def main() -> int:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    if now < FINAL_ARCHIVE_READY_AFTER:
-        message = (
-            "Final 14-day event window is not ready for archive replay. "
-            f"Retry after {FINAL_ARCHIVE_READY_AFTER.isoformat()} so the final "
-            "completed 1h exit candle and Binance Vision daily archive can be available."
-        )
+    unavailable = check_final_daily_archives()
+    if unavailable:
         write_json(output_dir / "stage5_ingestion_report.json", {
-            "status": "BLOCKED_NOT_MATURE",
+            "status": "BLOCKED_FINAL_ARCHIVES_NOT_READY",
             "checked_at_utc": now.isoformat(),
-            "required_after_utc": FINAL_ARCHIVE_READY_AFTER.isoformat(),
-            "message": message,
+            "required_final_day_utc": datetime.fromtimestamp((ms(HISTORY_END) - 1) / 1000, UTC).date().isoformat(),
+            "unavailable_archives": unavailable,
+            "message": "Required final-day Binance Vision checksum sidecars are not all published. Retry when available; no replay data was ingested.",
         })
-        print(message, file=sys.stderr)
+        print("Required final-day Binance Vision archives are not all available; replay safely deferred.", file=sys.stderr)
         return 2
 
     ingestion = ingest_vision_cohort(
