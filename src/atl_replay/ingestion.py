@@ -132,6 +132,8 @@ def fetch_history(
             break
 
     candles, gaps = validate_candles(rows, interval_ms)
+    if not candles:
+        raise BinanceRetrievalError(f"no historical candles returned for {symbol} {interval}")
     manifest = build_manifest(
         symbol=symbol,
         interval=interval,
@@ -139,7 +141,26 @@ def fetch_history(
         retrieved_at_utc=retrieved_at_utc,
         rows=candles,
         interval_ms=interval_ms,
+        requested_start_time_ms=start_ms,
+        requested_end_time_ms=end_ms,
     )
     # The manifest records gaps; callers must split contiguous spans before
     # signal generation. This function deliberately does not interpolate.
     return candles, manifest
+
+
+def split_contiguous_segments(candles: Sequence[Candle], interval_ms: int) -> list[list[Candle]]:
+    """Split valid candles at gaps so indicators never bridge missing intervals."""
+    rows, _ = validate_candles(candles, interval_ms)
+    if not rows:
+        return []
+    segments: list[list[Candle]] = []
+    current = [rows[0]]
+    for previous, candle in zip(rows, rows[1:]):
+        if candle.open_time - previous.open_time != interval_ms:
+            segments.append(current)
+            current = [candle]
+        else:
+            current.append(candle)
+    segments.append(current)
+    return segments
