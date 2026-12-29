@@ -1,0 +1,145 @@
+"""Memory-bounded Binance Spot kline ingestion with explicit gap preservation."""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Callable, Sequence
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from .engine import Candle, validate_candles
+from .manifest import DatasetManifest, build_manifest
+
+
+INTERVAL_MS = {"1h": 3_600_000, "4h": 14_400_000}
+BASE_URL = "https://api.binance.com/api/v3/klines"
+
+
+class BinanceRetrievalError(RuntimeError):
+    """A source retrieval failure that must be recorded, not silently skipped."""
+
+
+def fetch_binance_page(
+    symbol: str,
+    interval: str,
+    start_ms: int,
+    end_ms: int,
+    limit: int = 1000,
+    *,
+    timeout: int = 30,
+    opener=urlopen,
+    sleep=time.sleep,
+    max_attempts: int = 5,
+) -> list:
+    if interval not in INTERVAL_MS:
+        raise ValueError("only 1h and 4h intervals are supported")
+    params = urlencode({
+        "symbol": symbol,
+        "interval": interval,
+        "startTime": start_ms,
+        "endTime": end_ms - 1,
+        "limit": limit,
+    })
+    request = Request(
+        f"{BASE_URL}?{params}",
+        headers={"User-Agent": "AI-Trading-Lab-Independent-Replay/0.2"},
+    )
+    for attempt in range(max_attempts):
+        try:
+            with opener(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if isinstance(payload, dict):
+                raise BinanceRetrievalError(
+                    f"Binance returned error for {symbol} {interval}: {payload}"
+                )
+            if not isinstance(payload, list):
+                raise BinanceRetrievalError("Binance kline response was not a list")
+            return payload
+        except HTTPError as exc:
+            if exc.code not in (418, 429, 500, 502, 503, 504) or attempt == max_attempts - 1:
+                raise BinanceRetrievalError(
+                    f"Binance HTTP {exc.code} for {symbol} {interval}"
+                ) from exc
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                delay = max(1, int(retry_after)) if retry_after else min(2 ** attempt, 30)
+            except ValueError:
+                try:
+                    delay = max(1, int((parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()))
+                except Exception:
+                    delay = min(2 ** attempt, 30)
+            sleep(delay)
+        except URLError as exc:
+            if attempt == max_attempts - 1:
+                raise BinanceRetrievalError(
+                    f"Binance network failure for {symbol} {interval}: {exc}"
+                ) from exc
+            sleep(min(2 ** attempt, 30))
+    raise BinanceRetrievalError("Binance retries exhausted")
+
+
+def fetch_history(
+    symbol: str,
+    interval: str,
+    start_ms: int,
+    end_ms: int,
+    retrieved_at_utc: str,
+    *,
+    page_fetcher: Callable = fetch_binance_page,
+    page_size: int = 1000,
+) -> tuple[list[Candle], DatasetManifest]:
+    """Fetch [start_ms, end_ms) in bounded pages; never fill missing candles."""
+    if not symbol:
+        raise ValueError("symbol is required")
+    if interval not in INTERVAL_MS:
+        raise ValueError("only 1h and 4h intervals are supported")
+    if start_ms < 0 or end_ms <= start_ms:
+        raise ValueError("invalid history time range")
+    if not 1 <= page_size <= 1000:
+        raise ValueError("page_size must be between 1 and 1000")
+
+    interval_ms = INTERVAL_MS[interval]
+    cursor = start_ms
+    rows: list[Candle] = []
+    seen: set[int] = set()
+
+    while cursor < end_ms:
+        page = page_fetcher(symbol, interval, cursor, end_ms, page_size)
+        if not page:
+            break
+        if len(page) > page_size:
+            raise BinanceRetrievalError("source returned more rows than requested page size")
+        candles = [row if isinstance(row, Candle) else Candle.from_binance(row) for row in page]
+        candles.sort(key=lambda c: c.open_time)
+        eligible = [c for c in candles if cursor <= c.open_time < end_ms]
+        if not eligible:
+            break
+        for candle in eligible:
+            if candle.open_time in seen:
+                raise BinanceRetrievalError(
+                    f"duplicate candle timestamp {candle.open_time} for {symbol} {interval}"
+                )
+            seen.add(candle.open_time)
+            rows.append(candle)
+        last_open = eligible[-1].open_time
+        if last_open < cursor:
+            raise BinanceRetrievalError("pagination did not advance")
+        cursor = last_open + interval_ms
+        if len(page) < page_size:
+            break
+
+    candles, gaps = validate_candles(rows, interval_ms)
+    manifest = build_manifest(
+        symbol=symbol,
+        interval=interval,
+        source="Binance Spot REST /api/v3/klines",
+        retrieved_at_utc=retrieved_at_utc,
+        rows=candles,
+        interval_ms=interval_ms,
+    )
+    # The manifest records gaps; callers must split contiguous spans before
+    # signal generation. This function deliberately does not interpolate.
+    return candles, manifest
