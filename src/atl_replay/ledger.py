@@ -1,7 +1,7 @@
 """Event ledger serialization and integrity checks for replay outputs."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 from typing import Iterable
@@ -32,6 +32,7 @@ class ReplayEvent:
     btc_benchmark_return: float | None
     eth_benchmark_return: float | None
     dataset_hash: str
+    signal_context: dict = field(default_factory=dict)
 
 
 def validate_event(event: ReplayEvent) -> None:
@@ -43,6 +44,8 @@ def validate_event(event: ReplayEvent) -> None:
         raise ValueError("family, symbol and dataset_hash are required")
     if event.status not in {"CLOSED", "MATURITY_PENDING", "REJECTED", "SIGNAL_ONLY"}:
         raise ValueError("unsupported event status")
+    if not isinstance(event.signal_context, dict):
+        raise ValueError("signal_context must be an object")
     if event.status == "CLOSED" and (
         event.entry_time_ms is None or event.exit_time_ms is None or event.net_return is None
     ):
