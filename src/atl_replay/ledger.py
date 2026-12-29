@@ -51,6 +51,8 @@ def validate_event(event: ReplayEvent) -> None:
         event.entry_time_ms is None or event.exit_time_ms is None or event.net_return is None
     ):
         raise ValueError("closed event requires entry, exit and net return")
+    if event.status == "CLOSED" and event.r_multiple is None:
+        raise ValueError("closed event requires realized R multiple")
 
 
 def canonical_event_json(event: ReplayEvent) -> str:
