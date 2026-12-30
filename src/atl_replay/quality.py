@@ -30,7 +30,7 @@ class MarketQualityPolicy:
             self.min_ask_depth_usd,
             self.max_next_30d_unlock_pct_circulating,
         )
-        if any(not isinstance(value, (int, float)) or not isfinite(value) or value < 0 for value in numeric):
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value < 0 for value in numeric):
             raise ValueError("quality thresholds must be finite nonnegative numbers")
         if type(self.max_snapshot_age_seconds) is not int or self.max_snapshot_age_seconds < 0:
             raise ValueError("max_snapshot_age_seconds must be a nonnegative integer")
@@ -78,8 +78,12 @@ def evaluate_market_quality(
     missing: list[str] = []
     failures: list[str] = []
 
-    if not evidence.symbol or type(evidence.signal_time_ms) is not int or evidence.signal_time_ms < 0:
+    if not isinstance(evidence.symbol, str) or not evidence.symbol.strip() or type(evidence.signal_time_ms) is not int or evidence.signal_time_ms < 0:
         raise ValueError("symbol and nonnegative integer signal_time_ms are required")
+    if evidence.token_identity_verified is not None and type(evidence.token_identity_verified) is not bool:
+        raise ValueError("token_identity_verified must be boolean or None")
+    if evidence.point_in_time_universe_member is not None and type(evidence.point_in_time_universe_member) is not bool:
+        raise ValueError("point_in_time_universe_member must be boolean or None")
 
     required = {
         "snapshot_as_of_ms": evidence.snapshot_as_of_ms,
@@ -105,7 +109,7 @@ def evaluate_market_quality(
     for name in numeric_evidence:
         value = getattr(evidence, name)
         if value is not None and (
-            not isinstance(value, (int, float)) or not isfinite(value)
+            isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value)
         ):
             missing.append(f"{name}_invalid")
 
@@ -126,7 +130,7 @@ def evaluate_market_quality(
     if evidence.available_at_ms is not None and evidence.available_at_ms > evidence.signal_time_ms:
         missing.append("evidence_not_yet_public_at_signal_time")
 
-    if not evidence.source_ids or any(not item.strip() for item in evidence.source_ids):
+    if not evidence.source_ids or any(not isinstance(item, str) or not item.strip() for item in evidence.source_ids):
         missing.append("source_provenance")
 
     if evidence.point_in_time_universe_member is False:
