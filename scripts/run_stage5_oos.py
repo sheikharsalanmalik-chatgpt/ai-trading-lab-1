@@ -19,6 +19,7 @@ from atl_replay.execution import FAMILIES
 from atl_replay.vision import BASE_URL, download_archive_bytes, ingest_vision_cohort
 from atl_replay.replay import run_cohort_replay
 from atl_replay.portfolio_report import add_portfolio_arguments, portfolio_policy_from_args, build_portfolio_report
+from atl_replay.quality import MarketQualityPolicy, load_quality_evidence
 
 
 UTC = timezone.utc
@@ -130,11 +131,48 @@ def main() -> int:
     parser.add_argument("--output-dir", default="stage5-output")
     parser.add_argument("--request-spacing-seconds", type=float, default=0.2)
     add_portfolio_arguments(parser)
+    parser.add_argument("--quality-evidence", help="JSON evidence keyed by symbol and exact signal timestamp")
+    parser.add_argument("--quality-min-quote-turnover-usd-24h", type=float)
+    parser.add_argument("--quality-max-spread-bps", type=float)
+    parser.add_argument("--quality-min-bid-depth-usd", type=float)
+    parser.add_argument("--quality-min-ask-depth-usd", type=float)
+    parser.add_argument("--quality-max-snapshot-age-seconds", type=int)
+    parser.add_argument("--quality-max-next-30d-unlock-pct", type=float)
     args = parser.parse_args()
     try:
         portfolio_policy = portfolio_policy_from_args(args)
     except ValueError as exc:
         parser.error(str(exc))
+
+    quality_values = (
+        args.quality_min_quote_turnover_usd_24h,
+        args.quality_max_spread_bps,
+        args.quality_min_bid_depth_usd,
+        args.quality_min_ask_depth_usd,
+        args.quality_max_snapshot_age_seconds,
+        args.quality_max_next_30d_unlock_pct,
+    )
+    quality_evidence = None
+    quality_policy = None
+    if args.quality_evidence is None:
+        if any(value is not None for value in quality_values):
+            parser.error("quality policy thresholds require --quality-evidence")
+    else:
+        if any(value is None for value in quality_values):
+            parser.error("--quality-evidence requires all six --quality-* policy thresholds")
+        try:
+            quality_payload = json.loads(Path(args.quality_evidence).read_text(encoding="utf-8"))
+            quality_evidence = load_quality_evidence(quality_payload)
+            quality_policy = MarketQualityPolicy(
+                min_quote_turnover_usd_24h=args.quality_min_quote_turnover_usd_24h,
+                max_spread_bps=args.quality_max_spread_bps,
+                min_bid_depth_usd=args.quality_min_bid_depth_usd,
+                min_ask_depth_usd=args.quality_min_ask_depth_usd,
+                max_snapshot_age_seconds=args.quality_max_snapshot_age_seconds,
+                max_next_30d_unlock_pct_circulating=args.quality_max_next_30d_unlock_pct,
+            )
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            parser.error(f"invalid quality evidence/policy: {exc}")
 
     now = datetime.now(UTC)
     output_dir = Path(args.output_dir)
@@ -224,6 +262,8 @@ def main() -> int:
         slippage_scenarios=(5, 10, 20),
         fee_bps_per_side=10,
         symbols=FROZEN_COHORT,
+        quality_evidence_by_signal=quality_evidence,
+        quality_policy=quality_policy,
     )
 
     all_events = [
@@ -273,6 +313,25 @@ def main() -> int:
             **summarize(events),
         })
 
+    unique_quality_results = {}
+    for event in all_events:
+        context = event.get("signal_context") or {}
+        gate = context.get("market_quality_gate")
+        if gate is not None:
+            key = (event["symbol"], event["signal_time_ms"])
+            unique_quality_results[key] = gate
+    quality_status_counts = {
+        status: sum(item["status"] == status for item in unique_quality_results.values())
+        for status in ("PASS", "FAIL", "NOT_EVALUABLE")
+    }
+    quality_gate_summary = {
+        "status": "EVALUATED" if quality_policy is not None else "NOT_EVALUATED_NO_EVIDENCE_FILE",
+        "unique_symbol_signal_count": len(unique_quality_results),
+        "status_counts": quality_status_counts,
+        "evidence_rows_loaded": len(quality_evidence) if quality_evidence is not None else 0,
+        "policy": asdict(quality_policy) if quality_policy is not None else None,
+    }
+
     report = {
         "status": "COMPLETE" if replay.complete else "INCOMPLETE",
         "replay_name": "Independent Replay v0.2",
@@ -288,6 +347,7 @@ def main() -> int:
         "errors": replay.errors,
         "combined_ledger_sha256": replay.ledger_sha256,
         "summaries": summaries,
+        "market_quality_gate": quality_gate_summary,
         "portfolio_simulation": (
             {"status": "COMPLETE" if portfolio_report["complete"] else "INCOMPLETE",
              "variant_count": portfolio_report["variant_count"]}
@@ -297,7 +357,7 @@ def main() -> int:
             "Sequential trade-return compounding is not a portfolio equity curve.",
             "Portfolio drawdown and capital allocation are not inferred by this report.",
             "The fixed 27-symbol cohort is not survivorship-bias corrected.",
-            "External point-in-time turnover, spread/depth, token identity and supply/unlock gates are not supplied by OHLCV.",
+            "External point-in-time turnover, spread/depth, token identity and supply/unlock gates are not supplied by OHLCV; unless a timestamp-matched quality evidence file is supplied, these gates are not evaluated and no signal is quality-qualified.",
             "This is an independent implementation, not exact reproduction of the frozen historical executable.",
         ],
     }
