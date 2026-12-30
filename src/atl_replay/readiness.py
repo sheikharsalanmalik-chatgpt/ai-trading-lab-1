@@ -81,10 +81,12 @@ def _audit_ingestion(report: dict[str, Any]) -> list[dict[str, str]]:
                 expected_last = ((oos_end_ms - 1) // interval_ms) * interval_ms
                 if first > expected_first or last < expected_last:
                     issues.append({"code": "observed_candles_do_not_cover_oos", "detail": repr(key)})
+                if first % interval_ms != 0 or last % interval_ms != 0:
+                    issues.append({"code": "observed_candle_timestamp_off_grid", "detail": repr(key)})
                 expected_rows = (last - first) // interval_ms + 1
                 if (last - first) % interval_ms != 0 or row["row_count"] != expected_rows:
                     issues.append({"code": "observed_candle_count_inconsistent", "detail": repr(key)})
-            if row.get("interval_ms") != interval_ms:
+            if type(row.get("interval_ms")) is not int or row.get("interval_ms") != interval_ms:
                 issues.append({"code": "dataset_interval_ms_mismatch", "detail": repr(key)})
         if row.get("gaps") not in ([], ()):
             issues.append({"code": "manifest_gap_details_nonempty", "detail": repr(key)})
