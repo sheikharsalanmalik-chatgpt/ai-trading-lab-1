@@ -403,6 +403,8 @@ def run_cohort_replay(
     slippage_scenarios: Sequence[int] = (5, 10, 20),
     fee_bps_per_side: int = 10,
     symbols: Sequence[str] | None = None,
+    quality_evidence_by_signal: dict[tuple[str, int], object] | None = None,
+    quality_policy: MarketQualityPolicy | None = None,
 ) -> CohortReplayResult:
     """Run every symbol independently across both horizons and three costs.
 
