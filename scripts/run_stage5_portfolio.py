@@ -64,7 +64,7 @@ def build_report(payload: dict, policy: PortfolioRiskPolicy) -> dict:
         "source_ledger_sha256": hashlib.sha256(encoded).hexdigest(),
         "simulation_policy": asdict(policy),
         "variant_count": len(reports),
-        "complete": all(item["complete"] for item in reports),
+        "complete": bool(reports) and all(item["complete"] for item in reports),
         "allocation_scope": "INDEPENDENT_FAMILY_HORIZON_COST_VARIANTS_NOT_A_CROSS_FAMILY_COMBINED_PORTFOLIO",
         "drawdown_basis": "REALIZED_EQUITY_ONLY_NO_INTRATRADE_MARK_TO_MARKET",
         "variants": reports,
