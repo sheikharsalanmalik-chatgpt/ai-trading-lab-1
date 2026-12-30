@@ -85,7 +85,6 @@ def build_summaries(walkforward_result) -> list[dict]:
                 for slippage in (5, 10, 20):
                     grouped[(family, horizon, slippage)] = []
         for run in window_result.replay.runs:
-            grouped[(next(iter(run.events)).family, run.horizon_hours, run.slippage_bps_per_side)] if run.events else None
             for event in run.events:
                 grouped[(event.family, event.horizon_hours, event.slippage_bps_per_side)].append(event)
         window = window_result.window
