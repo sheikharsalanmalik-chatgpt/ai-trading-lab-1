@@ -204,6 +204,8 @@ def evaluate_signal_quality(
     for signal in signals:
         key = (signal.symbol, signal.signal_time_ms)
         if key in results:
+            if results[key].eligible:
+                passed.append(signal)
             continue
         evidence = evidence_by_signal.get(key)
         if evidence is None:
