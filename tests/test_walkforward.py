@@ -1,4 +1,9 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import atl_replay.walkforward as walkforward_module
+from atl_replay.quality import MarketQualityPolicy
+from atl_replay.walkforward import run_walk_forward_cohort
 
 import pytest
 
@@ -71,3 +76,38 @@ def test_rejects_invalid_window_lengths():
 def test_rejects_non_datetime_bounds():
     with pytest.raises(ValueError):
         build_walk_forward_windows("2026-01-01", datetime(2027, 1, 1, tzinfo=UTC))
+
+
+def test_walk_forward_passes_quality_evidence_to_each_period(monkeypatch):
+    windows = build_walk_forward_windows(
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 9, 1, tzinfo=UTC),
+    )
+    evidence = {("ABCUSDT", 123): object()}
+    policy = MarketQualityPolicy(
+        min_quote_turnover_usd_24h=1_000_000,
+        max_spread_bps=30,
+        min_bid_depth_usd=25_000,
+        min_ask_depth_usd=25_000,
+        max_snapshot_age_seconds=300,
+        max_next_30d_unlock_pct_circulating=2.0,
+    )
+    calls = []
+
+    def fake_replay(data, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(
+            complete=True, errors=(), benchmark_issue_count=0, runs=(), total_events=0
+        )
+
+    monkeypatch.setattr(walkforward_module, "run_cohort_replay", fake_replay)
+    result = run_walk_forward_cohort(
+        object(),
+        windows[:1],
+        quality_evidence_by_signal=evidence,
+        quality_policy=policy,
+    )
+    assert result.complete
+    assert len(calls) == 3
+    assert all(call["quality_evidence_by_signal"] is evidence for call in calls)
+    assert all(call["quality_policy"] is policy for call in calls)
