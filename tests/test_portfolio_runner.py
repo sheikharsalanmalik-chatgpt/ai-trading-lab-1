@@ -59,3 +59,9 @@ def test_maturity_pending_makes_report_incomplete():
     report = build_report(payload, policy())
     assert not report["complete"]
     assert report["variants"][0]["pending_events"] == 1
+
+
+def test_empty_ledger_is_not_reported_as_complete():
+    report = build_report({"events": []}, policy())
+    assert report["variant_count"] == 0
+    assert not report["complete"]
