@@ -50,3 +50,22 @@ def test_summary_retains_zero_coverage_fields():
     assert summary["requirements"] == len(REQUIRED_QUALITY_FIELDS)
     assert summary["covered"] == 0 and summary["not_evaluable"] == len(REQUIRED_QUALITY_FIELDS)
     assert set(summary["by_field"]) == set(REQUIRED_QUALITY_FIELDS)
+
+def test_manifest_rejects_unknown_quality_field():
+    base = {"provider":"P","symbol":"BTCUSDT","field":"made_up_field","coverage_start_ms":0,
+        "coverage_end_ms_exclusive":100,"resolution_ms":1,"gaps":[],
+        "availability_status":"verified_point_in_time","max_availability_lag_ms":0,
+        "license_status":"verified_personal_use","processing_status":"verified_local_only","source_ids":["src"]}
+    with pytest.raises(ValueError, match="unsupported quality field"):
+        load_coverage_manifest({"schema_version":"stage5-evidence-coverage-v0.1","coverage":[base]})
+
+def test_manifest_rejects_boolean_timestamps_and_duplicate_keys():
+    base = {"provider":"P","symbol":"BTCUSDT","field":"spread_bps","coverage_start_ms":False,
+        "coverage_end_ms_exclusive":100,"resolution_ms":1,"gaps":[],
+        "availability_status":"verified_point_in_time","max_availability_lag_ms":0,
+        "license_status":"verified_personal_use","processing_status":"verified_local_only","source_ids":["src"]}
+    with pytest.raises(ValueError, match="coverage_start_ms"):
+        load_coverage_manifest({"schema_version":"stage5-evidence-coverage-v0.1","coverage":[base]})
+    base["coverage_start_ms"] = 0
+    with pytest.raises(ValueError, match="duplicate coverage row"):
+        load_coverage_manifest({"schema_version":"stage5-evidence-coverage-v0.1","coverage":[base,base]})
