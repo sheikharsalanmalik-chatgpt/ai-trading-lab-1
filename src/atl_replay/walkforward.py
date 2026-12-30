@@ -1,7 +1,7 @@
 """Deterministic calendar planner and execution wrapper for walk-forward replay.
 
-The planner never fits or tunes parameters. The executor applies the already
-frozen strategy rules only to each chronological test window.
+The planner never fits or tunes parameters. The executor separately evaluates
+frozen strategy rules in each chronological development, validation and test period.
 """
 from __future__ import annotations
 
@@ -197,8 +197,6 @@ def run_walk_forward_cohort(
     validated = _validate_windows(windows)
     results = []
     for window in validated:
-        start_ms = int(_parse_utc_boundary(window.test_start_utc, "test_start_utc").timestamp() * 1000)
-        end_ms = int(_parse_utc_boundary(window.test_end_utc_exclusive, "test_end_utc_exclusive").timestamp() * 1000)
         period_results = {}
         for period_name, period_start, period_end in (
             ("development", window.development_start_utc, window.development_end_utc_exclusive),
