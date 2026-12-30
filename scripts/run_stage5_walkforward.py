@@ -79,32 +79,41 @@ def summarize_events(events) -> dict:
 def build_summaries(walkforward_result) -> list[dict]:
     summaries = []
     for window_result in walkforward_result.windows:
-        grouped = defaultdict(list)
-        for family in sorted(FAMILIES):
-            for horizon in (24, 336):
-                for slippage in (5, 10, 20):
-                    grouped[(family, horizon, slippage)] = []
-        for run in window_result.replay.runs:
-            for event in run.events:
-                grouped[(event.family, event.horizon_hours, event.slippage_bps_per_side)].append(event)
         window = window_result.window
-        for (family, horizon, slippage), events in sorted(grouped.items()):
-            summaries.append({
-                "window_index": window.index,
-                "development_start_utc": window.development_start_utc,
-                "development_end_utc_exclusive": window.development_end_utc_exclusive,
-                "validation_start_utc": window.validation_start_utc,
-                "validation_end_utc_exclusive": window.validation_end_utc_exclusive,
-                "test_start_utc": window.test_start_utc,
-                "test_end_utc_exclusive": window.test_end_utc_exclusive,
-                "family": family,
-                "horizon_hours": horizon,
-                "slippage_bps_per_side": slippage,
-                "round_trip_cost_bps": 20 + 2 * slippage,
-                **summarize_events(events),
-            })
+        period_bounds = {
+            "development": (window.development_start_utc, window.development_end_utc_exclusive),
+            "validation": (window.validation_start_utc, window.validation_end_utc_exclusive),
+            "test": (window.test_start_utc, window.test_end_utc_exclusive),
+        }
+        for period_name, replay in window_result.periods:
+            grouped = defaultdict(list)
+            for family in sorted(FAMILIES):
+                for horizon in (24, 336):
+                    for slippage in (5, 10, 20):
+                        grouped[(family, horizon, slippage)] = []
+            for run in replay.runs:
+                for event in run.events:
+                    grouped[(event.family, event.horizon_hours, event.slippage_bps_per_side)].append(event)
+            period_start, period_end = period_bounds[period_name]
+            for (family, horizon, slippage), events in sorted(grouped.items()):
+                summaries.append({
+                    "window_index": window.index,
+                    "period": period_name,
+                    "period_start_utc": period_start,
+                    "period_end_utc_exclusive": period_end,
+                    "development_start_utc": window.development_start_utc,
+                    "development_end_utc_exclusive": window.development_end_utc_exclusive,
+                    "validation_start_utc": window.validation_start_utc,
+                    "validation_end_utc_exclusive": window.validation_end_utc_exclusive,
+                    "test_start_utc": window.test_start_utc,
+                    "test_end_utc_exclusive": window.test_end_utc_exclusive,
+                    "family": family,
+                    "horizon_hours": horizon,
+                    "slippage_bps_per_side": slippage,
+                    "round_trip_cost_bps": 20 + 2 * slippage,
+                    **summarize_events(events),
+                })
     return summaries
-
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -211,12 +220,14 @@ def main() -> int:
     )
     event_rows = []
     for window_result in result.windows:
-        for run in window_result.replay.runs:
-            for event in run.events:
-                event_rows.append({
-                    "window_index": window_result.window.index,
-                    **asdict(event),
-                })
+        for period_name, replay in window_result.periods:
+            for run in replay.runs:
+                for event in run.events:
+                    event_rows.append({
+                        "window_index": window_result.window.index,
+                        "period": period_name,
+                        **asdict(event),
+                    })
     encoded = json.dumps(event_rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     combined_hash = hashlib.sha256(encoded).hexdigest()
     write_json(output_dir / "stage5_walkforward_event_ledger.json", {
@@ -229,11 +240,21 @@ def main() -> int:
 
     errors = []
     for window_result in result.windows:
-        for error in window_result.replay.errors:
-            errors.append({"window_index": window_result.window.index, **error})
-        for run in window_result.replay.runs:
-            for issue in run.benchmark_issues:
-                errors.append({"window_index": window_result.window.index, "type": "BENCHMARK_MISSING", **issue})
+        for period_name, replay in window_result.periods:
+            for error in replay.errors:
+                errors.append({
+                    "window_index": window_result.window.index,
+                    "period": period_name,
+                    **error,
+                })
+            for run in replay.runs:
+                for issue in run.benchmark_issues:
+                    errors.append({
+                        "window_index": window_result.window.index,
+                        "period": period_name,
+                        "type": "BENCHMARK_MISSING",
+                        **issue,
+                    })
 
     summary = {
         "status": "COMPLETE" if result.complete else "INCOMPLETE",
@@ -251,9 +272,9 @@ def main() -> int:
         "summaries": build_summaries(result),
         "errors": errors,
         "methodology": [
-            "The 6-month development and 1-month validation spans are chronology metadata; no parameter fitting or selection occurs.",
+            "Development, validation and test periods are replayed separately with the same frozen rules; development/validation metrics are descriptive only and are not used for fitting or selection.",
             "The frozen v1.0 rules are evaluated only in each half-open 1-month test window.",
-            "Each test window is evaluated separately; overlapping strategy positions are not combined into a portfolio equity curve.",
+            "Each development, validation and test period is evaluated separately; overlapping strategy positions are not combined into a portfolio equity curve.",
             "All five strategy families, both holding horizons and all three frozen cost scenarios are retained, including zero-event variants.",
             "The default 12-month walk-forward range ends before the frozen Oct-Dec 2026 OOS window.",
         ],
