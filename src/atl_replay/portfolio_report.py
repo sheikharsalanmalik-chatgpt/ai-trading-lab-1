@@ -86,7 +86,7 @@ def write_portfolio_report(ledger_payload: dict, output_path, policy: PortfolioR
     from pathlib import Path
     report = build_portfolio_report(ledger_payload, policy)
     Path(output_path).write_text(
-        json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\\n",
+        json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
         encoding="utf-8",
     )
     return report
