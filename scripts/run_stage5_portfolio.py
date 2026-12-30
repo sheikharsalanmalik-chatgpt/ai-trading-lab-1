@@ -47,7 +47,7 @@ def main() -> int:
         report = build_report(payload, policy)
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\\n", encoding="utf-8")
+        output.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"Portfolio report blocked: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
