@@ -43,8 +43,12 @@ def build_walk_forward_windows(
     Inputs must be UTC-aware month-start midnights. A window is emitted only
     when its full development, validation and test spans fit inside the range.
     """
+    if not isinstance(start_utc, datetime) or not isinstance(end_utc, datetime):
+        raise ValueError("walk-forward bounds must be datetime instances")
     if start_utc.tzinfo is None or end_utc.tzinfo is None:
         raise ValueError("walk-forward bounds must be timezone-aware UTC datetimes")
+    if start_utc.utcoffset() is None or end_utc.utcoffset() is None:
+        raise ValueError("walk-forward bounds must have a defined UTC offset")
     if start_utc.utcoffset().total_seconds() != 0 or end_utc.utcoffset().total_seconds() != 0:
         raise ValueError("walk-forward bounds must use UTC")
     for value in (start_utc, end_utc):
@@ -52,10 +56,11 @@ def build_walk_forward_windows(
             raise ValueError("walk-forward bounds must be midnight on the first day of a month")
     if end_utc <= start_utc:
         raise ValueError("walk-forward end must be after start")
-    if min(development_months, validation_months, test_months, step_months) < 1:
+
+    lengths = (development_months, validation_months, test_months, step_months)
+    if any(type(value) is not int or value < 1 for value in lengths):
         raise ValueError("window lengths and step must be positive whole months")
 
-    total_months = development_months + validation_months + test_months
     windows = []
     index = 0
     offset = 0
