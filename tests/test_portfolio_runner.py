@@ -1,0 +1,61 @@
+from dataclasses import asdict
+
+from atl_replay.ledger import ReplayEvent
+from atl_replay.portfolio import PortfolioRiskPolicy
+from scripts.run_stage5_portfolio import build_report
+
+
+def make_event(symbol="AAA", status="CLOSED", family="Trend Continuation", slip=5):
+    return ReplayEvent(
+        replay_version="0.2", family=family, horizon_hours=24, symbol=symbol,
+        signal_time_ms=1, entry_time_ms=2,
+        exit_time_ms=3 if status == "CLOSED" else None,
+        status=status, rejection_reason=None,
+        raw_entry=100.0, raw_exit=105.0 if status == "CLOSED" else None,
+        stop=90.0, target=None, exit_reason="TIME_EXIT" if status == "CLOSED" else None,
+        gross_return=0.05 if status == "CLOSED" else None,
+        net_return=0.05 if status == "CLOSED" else None,
+        fee_bps_per_side=10, slippage_bps_per_side=slip,
+        btc_regime="Bull", asset_volatility_regime="Normal",
+        btc_benchmark_return=None, eth_benchmark_return=None,
+        dataset_hash="sha256:test",
+        r_multiple=0.5 if status == "CLOSED" else None,
+    )
+
+
+def policy():
+    return PortfolioRiskPolicy(
+        starting_equity=500, risk_per_trade_pct=3,
+        max_total_open_risk_pct=6, max_positions=2,
+    )
+
+
+def test_report_separates_family_and_cost_variants():
+    payload = {
+        "replay_version": "0.2",
+        "events": [
+            asdict(make_event()),
+            asdict(make_event(symbol="BBB", family="Breakout")),
+            asdict(make_event(symbol="CCC", slip=10)),
+        ],
+    }
+    report = build_report(payload, policy())
+    assert report["variant_count"] == 3
+    assert report["source_event_count"] == 3
+    assert report["complete"]
+    assert report["allocation_scope"].startswith("INDEPENDENT_FAMILY")
+
+
+def test_report_keeps_walkforward_window_and_period_separate():
+    row = asdict(make_event())
+    row.update({"window_index": 2, "period": "test"})
+    report = build_report({"events": [row]}, policy())
+    assert report["variants"][0]["window_index"] == 2
+    assert report["variants"][0]["period"] == "test"
+
+
+def test_maturity_pending_makes_report_incomplete():
+    payload = {"events": [asdict(make_event(status="MATURITY_PENDING"))]}
+    report = build_report(payload, policy())
+    assert not report["complete"]
+    assert report["variants"][0]["pending_events"] == 1
