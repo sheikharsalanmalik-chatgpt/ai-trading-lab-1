@@ -20,7 +20,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Added grouped summaries for all 30 family/horizon/cost combinations, including zero-event variants, per-symbol net contribution, BTC/volatility regime breakdown, event-matched BTC/ETH returns and same-day cross-symbol event clusters. Portfolio drawdown is deliberately not inferred.
 - Added a deterministic chronological walk-forward window planner for the approved 6-month development / 1-month validation / 1-month test schedule with monthly advancement. It creates half-open UTC calendar windows only; it does not tune or fit strategies. Integration with a full 12-month dataset and execution of the windows remain outstanding.
 - Added a manual GitHub Actions workflow with an explicit `cloud_processing_authorized=true` dispatch input. The workflow no longer uploads or retains replay reports/event ledgers as workflow artifacts. This is a fail-closed operator acknowledgement, not a legal determination that GitHub satisfies the Binance Vision processor conditions. Raw candles are not committed.
-- GitHub Actions component-test workflow. Latest verified hosted run: 62 tests passed (run 52761497511, 30 Dec 2026), including monthly-archive preference, walk-forward input validation and archive retrieval timestamp validation.
+- GitHub Actions component-test workflow. Latest verified hosted run: 63 tests passed (run 52820802262, 31 Dec 2026), including monthly-archive preference, walk-forward input validation and archive retrieval timestamp validation.
 - The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
@@ -50,7 +50,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 
 ## Latest verification
 
-- Latest GitHub Actions run 52761497511 completed successfully: **62 passed in 0.19s**. CI also smoke-checks the OOS runner CLI.
+- Latest GitHub Actions run 52820802262 completed successfully: **63 passed in 0.13s**. CI also smoke-checks the OOS runner CLI.
 - This is component and synthetic-fixture CI only. It does not validate live Binance Vision retrieval or historical strategy performance.
 - Timestamp audit found and corrected a material boundary defect: the prior code used the 4h candle open as the signal time, which could misclassify signals at the exclusive OOS end. Signal timestamps now use the completed UTC close boundary, and execution checks enforce the same convention.
 
