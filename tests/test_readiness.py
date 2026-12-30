@@ -1,0 +1,84 @@
+import json
+
+from atl_replay.coverage import REQUIRED_QUALITY_FIELDS
+from atl_replay.ingestion import FROZEN_COHORT, INTERVAL_MS
+from atl_replay.readiness import build_readiness_report
+
+
+def _inputs(tmp_path):
+    manifests = []
+    for symbol in FROZEN_COHORT:
+        for interval in INTERVAL_MS:
+            manifests.append({
+                "symbol": symbol, "interval": interval, "row_count": 100,
+                "content_sha256": "a" * 64, "manifest_sha256": "b" * 64,
+                "gap_count": 0, "leading_missing_candles": 0, "trailing_missing_candles": 0,
+                "requested_start_time_ms": 1790000000000, "requested_end_time_ms": 1800000000000,
+            })
+    ingestion = {"status": "COMPLETE", "manifests": manifests}
+    decisions = [
+        {"symbol": symbol, "field": field, "status": "COVERED",
+         "provider": "ExampleProvider", "source_ids": ["record:" + symbol + ":" + field]}
+        for symbol in FROZEN_COHORT for field in REQUIRED_QUALITY_FIELDS
+    ]
+    evidence = {
+        "schema_version": "stage5-evidence-coverage-report-v0.1",
+        "status": "COVERAGE_COMPLETE",
+        "scope": {"symbols": list(FROZEN_COHORT), "fields": list(REQUIRED_QUALITY_FIELDS),
+                  "start_utc_inclusive": "2026-10-18T12:00:00Z",
+                  "end_utc_exclusive": "2026-12-17T12:00:00Z"},
+        "decisions": decisions,
+    }
+    ip, ep = tmp_path / "ingestion.json", tmp_path / "evidence.json"
+    ip.write_text(json.dumps(ingestion)); ep.write_text(json.dumps(evidence))
+    return ip, ep
+
+
+def test_complete_inputs_are_ready_for_validation_only(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "READY_FOR_VALIDATION_RUN"
+    assert report["issues"] == []
+    assert report["scope"]["expected_candle_datasets"] == 54
+    assert report["scope"]["expected_quality_requirements"] == 216
+    assert len(report["inputs"]["ingestion_report_sha256"]) == 64
+
+
+def test_missing_dataset_blocks_readiness(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["manifests"].pop()
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "required_dataset_missing" for x in report["issues"])
+
+
+def test_candle_gap_blocks_readiness(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["manifests"][0]["gap_count"] = 1
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "candle_gaps_or_boundary_missing" for x in report["issues"])
+
+
+def test_missing_quality_provenance_blocks_readiness(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    evidence = json.loads(ep.read_text())
+    evidence["decisions"][0]["source_ids"] = []
+    ep.write_text(json.dumps(evidence))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "evidence_provenance_missing" for x in report["issues"])
+
+
+def test_duplicate_evidence_decision_blocks_readiness(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    evidence = json.loads(ep.read_text())
+    evidence["decisions"].append(evidence["decisions"][0])
+    ep.write_text(json.dumps(evidence))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "duplicate_evidence_key" for x in report["issues"])
