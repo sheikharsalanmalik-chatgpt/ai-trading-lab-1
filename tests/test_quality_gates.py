@@ -232,7 +232,18 @@ def test_quality_evidence_loader_requires_evidence_array():
 def test_malformed_evidence_types_block_without_crashing(field, value):
     result = evaluate_market_quality(evidence(**{field: value}), policy())
     assert result.status == "NOT_EVALUABLE"
-    assert result.source_ids == () if field == "source_ids" else True
+    if field == "source_ids":
+        assert result.source_ids == ()
+    if field == "snapshot_as_of_ms":
+        assert result.evidence_as_of_ms is None
+
+
+def test_quality_evidence_loader_rejects_unknown_schema_version():
+    with pytest.raises(ValueError, match="unsupported or missing"):
+        load_quality_evidence({
+            "schema_version": "stage5-market-quality-evidence-v0.0",
+            "evidence": [],
+        })
 
 
 def test_quality_policy_requirement_flags_must_be_boolean():
