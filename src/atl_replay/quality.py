@@ -237,6 +237,8 @@ def load_quality_evidence(payload: dict) -> dict[tuple[str, int], MarketQualityE
     """Parse a source-backed evidence payload keyed by symbol and signal time."""
     if not isinstance(payload, dict) or not isinstance(payload.get("evidence"), list):
         raise ValueError("quality evidence file must be an object with an evidence array")
+    if payload.get("schema_version") != "stage5-market-quality-evidence-v0.1":
+        raise ValueError("unsupported or missing market-quality evidence schema_version")
     rows = {}
     for index, raw in enumerate(payload["evidence"]):
         if not isinstance(raw, dict):
