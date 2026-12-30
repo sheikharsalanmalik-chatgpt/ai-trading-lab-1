@@ -55,7 +55,7 @@ def empty_replay():
     )
 
 
-def test_run_walk_forward_cohort_runs_only_each_test_window(monkeypatch):
+def test_run_walk_forward_cohort_runs_all_three_periods_per_window(monkeypatch):
     windows = build_walk_forward_windows(
         datetime(2026, 1, 1, tzinfo=UTC),
         datetime(2027, 1, 1, tzinfo=UTC),
