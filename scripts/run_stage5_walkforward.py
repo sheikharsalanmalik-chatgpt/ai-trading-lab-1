@@ -1,0 +1,280 @@
+"""Run frozen-rule rolling walk-forward replay without parameter fitting.
+
+The default 12-month evaluation range ends before the frozen Oct-Dec 2026 OOS
+window. A 90+ day indicator/regime pre-roll and 15-day exit buffer are included.
+Raw candles stay in memory; only manifests, event ledger and summaries are saved.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
+import sys
+from statistics import mean, median
+
+from atl_replay.execution import FAMILIES
+from atl_replay.ingestion import FROZEN_COHORT
+from atl_replay.vision import ingest_vision_cohort
+from atl_replay.walkforward import build_walk_forward_windows, run_walk_forward_cohort
+
+
+UTC = timezone.utc
+DEFAULT_WINDOW_START = "2025-10-01T00:00:00+00:00"
+DEFAULT_WINDOW_END = "2026-10-01T00:00:00+00:00"
+DEFAULT_HISTORY_START = "2025-07-01T00:00:00+00:00"
+DEFAULT_HISTORY_END = "2026-10-16T00:00:00+00:00"
+
+
+def parse_utc(value: str, label: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise ValueError(f"{label} must be an ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{label} must include an explicit UTC offset")
+    if parsed.utcoffset().total_seconds() != 0:
+        raise ValueError(f"{label} must use UTC")
+    return parsed.astimezone(UTC)
+
+
+def write_json(path: Path, payload) -> None:
+    path.write_text(
+        json.dumps(payload, sort_keys=True, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def summarize_events(events) -> dict:
+    closed = [event for event in events if event.status == "CLOSED"]
+    pending = sum(event.status == "MATURITY_PENDING" for event in events)
+    rejected = sum(event.status == "REJECTED" for event in events)
+    returns = [event.net_return for event in closed if event.net_return is not None]
+    wins = [value for value in returns if value > 0]
+    losses = [value for value in returns if value < 0]
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
+    profit_factor = gross_profit / gross_loss if gross_loss else (
+        "infinite" if gross_profit else None
+    )
+    return {
+        "events_total": len(events),
+        "closed": len(closed),
+        "maturity_pending": pending,
+        "rejected": rejected,
+        "mean_net_return": mean(returns) if returns else None,
+        "median_net_return": median(returns) if returns else None,
+        "profit_factor": profit_factor,
+        "win_rate": len(wins) / len(returns) if returns else None,
+        "sum_net_trade_returns_arithmetic": sum(returns) if returns else None,
+        "mean_realized_r": mean([
+            event.r_multiple for event in closed if event.r_multiple is not None
+        ]) if any(event.r_multiple is not None for event in closed) else None,
+    }
+
+
+def build_summaries(walkforward_result) -> list[dict]:
+    summaries = []
+    for window_result in walkforward_result.windows:
+        grouped = defaultdict(list)
+        for family in sorted(FAMILIES):
+            for horizon in (24, 336):
+                for slippage in (5, 10, 20):
+                    grouped[(family, horizon, slippage)] = []
+        for run in window_result.replay.runs:
+            grouped[(next(iter(run.events)).family, run.horizon_hours, run.slippage_bps_per_side)] if run.events else None
+            for event in run.events:
+                grouped[(event.family, event.horizon_hours, event.slippage_bps_per_side)].append(event)
+        window = window_result.window
+        for (family, horizon, slippage), events in sorted(grouped.items()):
+            summaries.append({
+                "window_index": window.index,
+                "development_start_utc": window.development_start_utc,
+                "development_end_utc_exclusive": window.development_end_utc_exclusive,
+                "validation_start_utc": window.validation_start_utc,
+                "validation_end_utc_exclusive": window.validation_end_utc_exclusive,
+                "test_start_utc": window.test_start_utc,
+                "test_end_utc_exclusive": window.test_end_utc_exclusive,
+                "family": family,
+                "horizon_hours": horizon,
+                "slippage_bps_per_side": slippage,
+                "round_trip_cost_bps": 20 + 2 * slippage,
+                **summarize_events(events),
+            })
+    return summaries
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--window-start", default=DEFAULT_WINDOW_START)
+    parser.add_argument("--window-end", default=DEFAULT_WINDOW_END)
+    parser.add_argument("--history-start", default=DEFAULT_HISTORY_START)
+    parser.add_argument("--history-end", default=DEFAULT_HISTORY_END)
+    parser.add_argument("--symbols", default=",".join(FROZEN_COHORT))
+    parser.add_argument("--output-dir", default="stage5-walkforward-output")
+    parser.add_argument("--request-spacing-seconds", type=float, default=0.2)
+    args = parser.parse_args()
+
+    try:
+        window_start = parse_utc(args.window_start, "window-start")
+        window_end = parse_utc(args.window_end, "window-end")
+        history_start = parse_utc(args.history_start, "history-start")
+        history_end = parse_utc(args.history_end, "history-end")
+        if history_start > window_start - timedelta(days=90):
+            raise ValueError("history-start must provide at least 90 days of pre-roll")
+        if history_end < window_end + timedelta(days=15):
+            raise ValueError("history-end must provide at least 15 days for 14-day trade maturation")
+        if args.request_spacing_seconds < 0:
+            raise ValueError("request-spacing-seconds must be nonnegative")
+        symbols = tuple(item.strip().upper() for item in args.symbols.split(",") if item.strip())
+        if not symbols or len(set(symbols)) != len(symbols):
+            raise ValueError("symbols must be a nonempty unique comma-separated list")
+        if not {"BTCUSDT", "ETHUSDT"}.issubset(symbols):
+            raise ValueError("symbols must include BTCUSDT and ETHUSDT benchmarks")
+        windows = build_walk_forward_windows(window_start, window_end)
+        if not windows:
+            raise ValueError("selected date range does not contain a complete 6/1/1 walk-forward window")
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(UTC)
+    report_path = output_dir / "stage5_walkforward_ingestion_report.json"
+
+    try:
+        ingestion = ingest_vision_cohort(
+            int(history_start.timestamp() * 1000),
+            int(history_end.timestamp() * 1000),
+            now.isoformat(),
+            symbols=symbols,
+            request_spacing_seconds=args.request_spacing_seconds,
+        )
+    except Exception as exc:
+        write_json(report_path, {
+            "status": "FAILED_INGESTION_EXCEPTION",
+            "checked_at_utc": now.isoformat(),
+            "history_start_utc": history_start.isoformat(),
+            "history_end_utc": history_end.isoformat(),
+            "symbols_expected": list(symbols),
+            "error_type": type(exc).__name__,
+            "error_message": str(exc),
+            "replay_started": False,
+        })
+        print(f"Walk-forward ingestion failed: {type(exc).__name__}", file=sys.stderr)
+        return 3
+
+    manifests = []
+    for (symbol, interval), (_, manifest) in sorted(ingestion.datasets.items()):
+        manifests.append({
+            "symbol": symbol,
+            "interval": interval,
+            "row_count": manifest.row_count,
+            "first_open_time_ms": manifest.first_open_time_ms,
+            "last_open_time_ms": manifest.last_open_time_ms,
+            "gap_count": manifest.gap_count,
+            "leading_missing_candles": manifest.leading_missing_candles,
+            "trailing_missing_candles": manifest.trailing_missing_candles,
+            "content_sha256": manifest.content_sha256,
+            "manifest_sha256": manifest.manifest_sha256,
+            "source_artifact_hashes": manifest.source_artifact_hashes,
+        })
+
+    ingestion_report = {
+        "status": "COMPLETE" if ingestion.complete else "INCOMPLETE",
+        "checked_at_utc": now.isoformat(),
+        "history_start_utc": history_start.isoformat(),
+        "history_end_utc": history_end.isoformat(),
+        "walkforward_window_start_utc": window_start.isoformat(),
+        "walkforward_window_end_utc_exclusive": window_end.isoformat(),
+        "symbols_expected": list(symbols),
+        "dataset_count": len(ingestion.datasets),
+        "datasets_expected": len(symbols) * 2,
+        "failures": ingestion.failures,
+        "coverage_issues": ingestion.coverage_issues,
+        "manifests": manifests,
+    }
+    write_json(report_path, ingestion_report)
+    if not ingestion.complete:
+        print("Walk-forward ingestion incomplete; replay safely blocked.", file=sys.stderr)
+        return 3
+
+    result = run_walk_forward_cohort(
+        ingestion,
+        windows,
+        symbols=symbols,
+        horizons=(24, 336),
+        slippage_scenarios=(5, 10, 20),
+        fee_bps_per_side=10,
+    )
+    event_rows = []
+    for window_result in result.windows:
+        for run in window_result.replay.runs:
+            for event in run.events:
+                event_rows.append({
+                    "window_index": window_result.window.index,
+                    **asdict(event),
+                })
+    encoded = json.dumps(event_rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    combined_hash = hashlib.sha256(encoded).hexdigest()
+    write_json(output_dir / "stage5_walkforward_event_ledger.json", {
+        "replay_version": "0.2",
+        "window_count": len(result.windows),
+        "event_count": len(event_rows),
+        "combined_ledger_sha256": combined_hash,
+        "events": event_rows,
+    })
+
+    errors = []
+    for window_result in result.windows:
+        for error in window_result.replay.errors:
+            errors.append({"window_index": window_result.window.index, **error})
+        for run in window_result.replay.runs:
+            for issue in run.benchmark_issues:
+                errors.append({"window_index": window_result.window.index, "type": "BENCHMARK_MISSING", **issue})
+
+    summary = {
+        "status": "COMPLETE" if result.complete else "INCOMPLETE",
+        "replay_name": "Independent Replay v0.2 Rolling Walk-Forward",
+        "checked_at_utc": now.isoformat(),
+        "history_start_utc": history_start.isoformat(),
+        "history_end_utc": history_end.isoformat(),
+        "symbols": list(symbols),
+        "window_count": len(result.windows),
+        "windows": [asdict(item.window) for item in result.windows],
+        "total_events": result.total_events,
+        "error_count": result.error_count,
+        "maturity_pending_events": sum(item.maturity_pending_events for item in result.windows),
+        "combined_ledger_sha256": combined_hash,
+        "summaries": build_summaries(result),
+        "errors": errors,
+        "methodology": [
+            "The 6-month development and 1-month validation spans are chronology metadata; no parameter fitting or selection occurs.",
+            "The frozen v1.0 rules are evaluated only in each half-open 1-month test window.",
+            "Each test window is evaluated separately; overlapping strategy positions are not combined into a portfolio equity curve.",
+            "All five strategy families, both holding horizons and all three frozen cost scenarios are retained, including zero-event variants.",
+            "The default 12-month walk-forward range ends before the frozen Oct-Dec 2026 OOS window.",
+        ],
+        "limitations": [
+            "The fixed symbol cohort is not survivorship-bias corrected.",
+            "OHLCV cannot certify spread/depth, historical turnover, token identity or supply/unlock gates.",
+            "No portfolio drawdown is inferred from independent strategy-family returns.",
+        ],
+    }
+    write_json(output_dir / "stage5_walkforward_summary.json", summary)
+    print(json.dumps({
+        "status": summary["status"],
+        "windows": summary["window_count"],
+        "events": summary["total_events"],
+        "errors": summary["error_count"],
+        "maturity_pending": summary["maturity_pending_events"],
+        "ledger_sha256": combined_hash,
+    }, indent=2))
+    return 0 if result.complete else 4
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
