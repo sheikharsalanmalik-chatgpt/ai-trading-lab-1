@@ -34,6 +34,8 @@ class MarketQualityPolicy:
             raise ValueError("quality thresholds must be finite nonnegative numbers")
         if type(self.max_snapshot_age_seconds) is not int or self.max_snapshot_age_seconds < 0:
             raise ValueError("max_snapshot_age_seconds must be a nonnegative integer")
+        if type(self.require_verified_token_identity) is not bool or type(self.require_supply_and_unlock_data) is not bool:
+            raise ValueError("quality policy requirement flags must be booleans")
 
 
 @dataclass(frozen=True)
@@ -172,12 +174,19 @@ def evaluate_market_quality(
     else:
         status = "PASS"
 
+    valid_sources = (
+        tuple(sorted(set(evidence.source_ids)))
+        if isinstance(evidence.source_ids, (tuple, list))
+        and all(isinstance(item, str) and item.strip() for item in evidence.source_ids)
+        else ()
+    )
+    valid_as_of = evidence.snapshot_as_of_ms if type(evidence.snapshot_as_of_ms) is int and evidence.snapshot_as_of_ms >= 0 else None
     return QualityGateResult(
         symbol=evidence.symbol,
         status=status,
         reasons=tuple(sorted(set(failures + missing))),
-        evidence_as_of_ms=evidence.snapshot_as_of_ms,
-        source_ids=tuple(sorted(set(evidence.source_ids))),
+        evidence_as_of_ms=valid_as_of,
+        source_ids=valid_sources,
     )
 
 
