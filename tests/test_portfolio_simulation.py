@@ -160,3 +160,26 @@ def test_boolean_trade_numeric_field_is_rejected():
     row = ReplayEvent(**{**row.__dict__, "raw_entry": True})
     with pytest.raises(ValueError, match="invalid numeric"):
         simulate_portfolio([row], policy())
+
+
+@pytest.mark.parametrize("field", ["raw_entry", "stop", "net_return"])
+def test_boolean_trade_numeric_fields_are_rejected(field):
+    row = event("AAA", 1, 2, 0.1)
+    row = ReplayEvent(**{**row.__dict__, field: True})
+    with pytest.raises(ValueError, match="invalid numeric"):
+        simulate_portfolio([row], policy())
+
+
+@pytest.mark.parametrize("field", ["signal_time_ms", "entry_time_ms", "exit_time_ms"])
+def test_boolean_trade_timestamps_are_rejected(field):
+    row = event("AAA", 1, 2, 0.1)
+    row = ReplayEvent(**{**row.__dict__, field: True})
+    with pytest.raises(ValueError, match="invalid timestamps"):
+        simulate_portfolio([row], policy())
+
+
+def test_blank_dataset_hash_is_rejected():
+    row = event("AAA", 1, 2, 0.1)
+    row = ReplayEvent(**{**row.__dict__, "dataset_hash": "  "})
+    with pytest.raises(ValueError, match="lacks required"):
+        simulate_portfolio([row], policy())
