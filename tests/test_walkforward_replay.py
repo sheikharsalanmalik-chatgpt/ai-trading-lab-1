@@ -110,7 +110,12 @@ def test_pending_14_day_event_prevents_walk_forward_completion():
         benchmark_issue_count=0,
         ledger_sha256="pending",
     )
-    result = WalkForwardWindowReplay(\n        window=window,\n        development_replay=replay,\n        validation_replay=empty_replay(),\n        test_replay=empty_replay(),\n    )
+    result = WalkForwardWindowReplay(
+        window=window,
+        development_replay=replay,
+        validation_replay=empty_replay(),
+        test_replay=empty_replay(),
+    )
 
     assert result.maturity_pending_events == 1
     assert not result.complete
