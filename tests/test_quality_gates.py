@@ -138,3 +138,32 @@ def test_non_finite_policy_threshold_is_rejected():
             max_snapshot_age_seconds=300,
             max_next_30d_unlock_pct_circulating=2.0,
         )
+
+
+def test_boolean_numeric_evidence_is_not_evaluable():
+    result = evaluate_market_quality(evidence(spread_bps=True), policy())
+    assert result.status == "NOT_EVALUABLE"
+    assert "spread_bps_invalid" in result.reasons
+
+
+def test_boolean_policy_threshold_is_rejected():
+    with pytest.raises(ValueError, match="finite nonnegative"):
+        MarketQualityPolicy(
+            min_quote_turnover_usd_24h=True,
+            max_spread_bps=30,
+            min_bid_depth_usd=25_000,
+            min_ask_depth_usd=25_000,
+            max_snapshot_age_seconds=300,
+            max_next_30d_unlock_pct_circulating=2.0,
+        )
+
+
+def test_malformed_boolean_evidence_type_is_rejected():
+    with pytest.raises(ValueError, match="must be boolean"):
+        evaluate_market_quality(evidence(token_identity_verified="yes"), policy())
+
+
+def test_malformed_source_provenance_blocks_pass_without_crashing():
+    result = evaluate_market_quality(evidence(source_ids=(None,)), policy())
+    assert result.status == "NOT_EVALUABLE"
+    assert "source_provenance" in result.reasons
