@@ -19,12 +19,13 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Added a controlled manual OOS runner for the frozen 27-symbol cohort. It performs a live preflight of all 54 required final-day (27 symbols x 1h/4h) Binance Vision checksum sidecars, then retrieves and verifies the archives in memory. It fails closed on unavailable archives or incomplete coverage and writes only manifests, event ledger and compact summaries.
 - Added grouped summaries for all 30 family/horizon/cost combinations, including zero-event variants, per-symbol net contribution, BTC/volatility regime breakdown, event-matched BTC/ETH returns and same-day cross-symbol event clusters. Portfolio drawdown is deliberately not inferred.
 - Added a deterministic chronological walk-forward window planner for the approved 6-month development / 1-month validation / 1-month test schedule with monthly advancement. It creates half-open UTC calendar windows only; it does not tune or fit strategies. Integration with a full 12-month dataset and execution of the windows remain outstanding.
-- Added a manual GitHub Actions workflow that retains the compact replay artifact for 14 days; raw candles are not committed or retained as artifacts.
+- Added a manual GitHub Actions workflow with an explicit `cloud_processing_authorized=true` dispatch input. The workflow no longer uploads or retains replay reports/event ledgers as workflow artifacts. This is a fail-closed operator acknowledgement, not a legal determination that GitHub satisfies the Binance Vision processor conditions. Raw candles are not committed.
 - GitHub Actions component-test workflow. Latest verified hosted run: 62 tests passed (run 52761497511, 30 Dec 2026), including monthly-archive preference, walk-forward input validation and archive retrieval timestamp validation.
 - The frozen 27-symbol cohort is encoded in the ingestion module.
 
 ## Not delivered / not yet validated
 
+- Confirm that the selected processing environment satisfies Binance Vision's processor conditions before downloading archives. The hosted workflow requires an explicit cloud-processing acknowledgement, but the provider's legal/contractual compliance is not certified by this code.
 - Full 27-symbol Binance Vision history for the approved interval, with sufficient pre-roll and post-window exit coverage. The manual runner is implemented, but no complete cohort dataset or dataset manifest set has yet been produced.
 - Ten completed family/horizon replay variants over all 27 symbols, including retained accepted, rejected, closed and maturity-pending events.
 - Data-derived result summaries for all 30 family/horizon/cost combinations, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event clustering. The reporting code is implemented; no full-cohort outputs have yet been generated or validated.
