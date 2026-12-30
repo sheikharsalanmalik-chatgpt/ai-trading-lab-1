@@ -278,7 +278,7 @@ def main() -> int:
         "errors": errors,
         "methodology": [
             "Development, validation and test periods are replayed separately with the same frozen rules; development/validation metrics are descriptive only and are not used for fitting or selection.",
-            "The frozen v1.0 rules are evaluated only in each half-open 1-month test window.",
+            "The frozen v1.0 rules are replayed separately in development, validation and test periods; only the test period is treated as the holdout result.",
             "Each development, validation and test period is evaluated separately; overlapping strategy positions are not combined into a portfolio equity curve.",
             "All five strategy families, both holding horizons and all three frozen cost scenarios are retained, including zero-event variants.",
             "The default 12-month walk-forward range ends before the frozen Oct-Dec 2026 OOS window.",
