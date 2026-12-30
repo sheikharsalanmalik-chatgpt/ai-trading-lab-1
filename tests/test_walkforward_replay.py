@@ -75,9 +75,13 @@ def test_run_walk_forward_cohort_runs_only_each_test_window(monkeypatch):
 
     assert result.complete
     assert len(result.windows) == 5
-    assert len(calls) == 5
-    assert calls[0]["oos_start_ms"] == int(datetime(2026, 8, 1, tzinfo=UTC).timestamp() * 1000)
-    assert calls[0]["oos_end_ms"] == int(datetime(2026, 9, 1, tzinfo=UTC).timestamp() * 1000)
+    assert len(calls) == 15
+    assert calls[0]["oos_start_ms"] == int(datetime(2026, 1, 1, tzinfo=UTC).timestamp() * 1000)
+    assert calls[0]["oos_end_ms"] == int(datetime(2026, 7, 1, tzinfo=UTC).timestamp() * 1000)
+    assert calls[1]["oos_start_ms"] == int(datetime(2026, 7, 1, tzinfo=UTC).timestamp() * 1000)
+    assert calls[1]["oos_end_ms"] == int(datetime(2026, 8, 1, tzinfo=UTC).timestamp() * 1000)
+    assert calls[2]["oos_start_ms"] == int(datetime(2026, 8, 1, tzinfo=UTC).timestamp() * 1000)
+    assert calls[2]["oos_end_ms"] == int(datetime(2026, 9, 1, tzinfo=UTC).timestamp() * 1000)
     assert calls[0]["horizons"] == (24, 336)
     assert calls[0]["slippage_scenarios"] == (5, 10, 20)
 
@@ -106,7 +110,7 @@ def test_pending_14_day_event_prevents_walk_forward_completion():
         benchmark_issue_count=0,
         ledger_sha256="pending",
     )
-    result = WalkForwardWindowReplay(window=window, replay=replay)
+    result = WalkForwardWindowReplay(\n        window=window,\n        development_replay=replay,\n        validation_replay=empty_replay(),\n        test_replay=empty_replay(),\n    )
 
     assert result.maturity_pending_events == 1
     assert not result.complete
