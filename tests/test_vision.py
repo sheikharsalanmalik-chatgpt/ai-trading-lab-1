@@ -74,6 +74,22 @@ class VisionArchiveTests(unittest.TestCase):
                 archive_fetcher=lambda url: mapping.get(url),
             )
 
+    def test_retrieval_timestamp_must_include_timezone(self):
+        with self.assertRaisesRegex(ValueError, "explicit UTC offset"):
+            fetch_vision_history(
+                "BTCUSDT", "1h", OPEN_MS, OPEN_MS + DAY_MS,
+                "2026-12-30T00:00:00",
+                archive_fetcher=lambda url: self.fail("archive fetch must not start"),
+            )
+
+    def test_retrieval_timestamp_must_be_valid_iso8601(self):
+        with self.assertRaisesRegex(ValueError, "ISO-8601"):
+            fetch_vision_history(
+                "BTCUSDT", "1h", OPEN_MS, OPEN_MS + DAY_MS,
+                "not-a-timestamp",
+                archive_fetcher=lambda url: self.fail("archive fetch must not start"),
+            )
+
     def test_completed_monthly_archive_is_preferred_for_partial_month_cutoff(self):
         payload = zip_payload()
         checksum = hashlib.sha256(payload).hexdigest().encode()
