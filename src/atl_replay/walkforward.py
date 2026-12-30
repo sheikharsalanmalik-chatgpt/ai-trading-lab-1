@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from .replay import CohortReplayResult, run_cohort_replay
+from .quality import MarketQualityPolicy
 
 
 UTC = timezone.utc
@@ -188,6 +189,8 @@ def run_walk_forward_cohort(
     horizons: Sequence[int] = (24, 336),
     slippage_scenarios: Sequence[int] = (5, 10, 20),
     fee_bps_per_side: int = 10,
+    quality_evidence_by_signal: dict[tuple[str, int], object] | None = None,
+    quality_policy: MarketQualityPolicy | None = None,
 ) -> WalkForwardCohortResult:
     """Replay frozen rules independently in development, validation and test periods.
 
@@ -213,6 +216,8 @@ def run_walk_forward_cohort(
                 slippage_scenarios=slippage_scenarios,
                 fee_bps_per_side=fee_bps_per_side,
                 symbols=symbols,
+                quality_evidence_by_signal=quality_evidence_by_signal,
+                quality_policy=quality_policy,
             )
         results.append(WalkForwardWindowReplay(
             window=window,
