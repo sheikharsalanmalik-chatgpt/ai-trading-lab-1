@@ -10,10 +10,14 @@ def _inputs(tmp_path):
     for symbol in FROZEN_COHORT:
         for interval in INTERVAL_MS:
             manifests.append({
-                "symbol": symbol, "interval": interval, "row_count": 100,
+                "symbol": symbol, "interval": interval,
                 "content_sha256": "a" * 64, "manifest_sha256": "b" * 64,
-                "gap_count": 0, "leading_missing_candles": 0, "trailing_missing_candles": 0,
+                "gap_count": 0, "gaps": [], "leading_missing_candles": 0, "trailing_missing_candles": 0,
                 "requested_start_time_ms": 1790000000000, "requested_end_time_ms": 1800000000000,
+                "interval_ms": INTERVAL_MS[interval],
+                "first_open_time_ms": ((1792324800000 + INTERVAL_MS[interval] - 1) // INTERVAL_MS[interval]) * INTERVAL_MS[interval],
+                "last_open_time_ms": ((1797508800000 - 1) // INTERVAL_MS[interval]) * INTERVAL_MS[interval],
+                "row_count": (((1797508800000 - 1) // INTERVAL_MS[interval]) - ((1792324800000 + INTERVAL_MS[interval] - 1) // INTERVAL_MS[interval])) // INTERVAL_MS[interval] + 1,
             })
     ingestion = {"status": "COMPLETE", "symbols_expected": list(FROZEN_COHORT),
                  "datasets_expected": len(FROZEN_COHORT) * len(INTERVAL_MS), "manifests": manifests}
@@ -104,3 +108,25 @@ def test_wrong_ingestion_cohort_blocks_readiness(tmp_path):
     report = build_readiness_report(ip, ep)
     assert report["status"] == "BLOCKED"
     assert any(x["code"] == "ingestion_symbol_scope_mismatch" for x in report["issues"])
+
+
+def test_declared_request_range_cannot_hide_missing_observed_candles(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["manifests"][0]["first_open_time_ms"] += INTERVAL_MS["1h"]
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "observed_candles_do_not_cover_oos" for x in report["issues"])
+
+
+def test_manifest_interval_and_gap_details_are_checked(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["manifests"][0]["interval_ms"] = INTERVAL_MS["4h"]
+    ingestion["manifests"][1]["gaps"] = [[1793000000000, 1793003600000]]
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    codes = {x["code"] for x in report["issues"]}
+    assert "dataset_interval_ms_mismatch" in codes
+    assert "manifest_gap_details_nonempty" in codes
