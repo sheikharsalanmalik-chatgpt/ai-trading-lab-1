@@ -11,7 +11,7 @@ on:
       - "stage-5/**"
 
 concurrency:
-  group: stage5-tests-${{ github.event.pull_request.head.ref || github.ref }}
+  group: stage5-tests-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
