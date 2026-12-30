@@ -210,7 +210,7 @@ def test_quality_evidence_loader_rejects_duplicate_symbol_timestamp():
         "source_ids": ["exchange-snapshot:123"],
     }
     with pytest.raises(ValueError, match="duplicate quality evidence"):
-        load_quality_evidence({"evidence": [row, row]})
+        load_quality_evidence({"schema_version": "stage5-market-quality-evidence-v0.1", "evidence": [row, row]})
 
 
 def test_quality_evidence_loader_requires_evidence_array():
