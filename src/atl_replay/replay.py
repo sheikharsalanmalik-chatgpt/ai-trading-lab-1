@@ -214,7 +214,10 @@ def build_symbol_event_ledger(
             "asset_volatility_regime": asset_volatility,
         }
         quality_result = (
-            quality_results_by_signal.get((signal.symbol, signal.signal_time_ms))
+            quality_results_by_signal.get(
+                (signal.symbol, signal.signal_time_ms),
+                QualityGateResult(signal.symbol, "NOT_EVALUABLE", ("evidence_missing_for_signal_time",), None, ()),
+            )
             if quality_results_by_signal is not None else None
         )
         if quality_result is not None:
