@@ -23,6 +23,7 @@ class PortfolioRiskPolicy:
     max_total_open_risk_pct: float
     max_positions: int
     max_position_notional_pct: float = 100.0
+    max_total_notional_pct: float = 100.0
 
     def __post_init__(self) -> None:
         numbers = (
@@ -30,6 +31,7 @@ class PortfolioRiskPolicy:
             self.risk_per_trade_pct,
             self.max_total_open_risk_pct,
             self.max_position_notional_pct,
+            self.max_total_notional_pct,
         )
         if any(not isinstance(v, (int, float)) or not isfinite(v) for v in numbers):
             raise ValueError("portfolio policy values must be finite numbers")
@@ -43,6 +45,8 @@ class PortfolioRiskPolicy:
             raise ValueError("max_positions must be a positive integer")
         if not 0 < self.max_position_notional_pct <= 100:
             raise ValueError("max_position_notional_pct must be in (0, 100]")
+        if not 0 < self.max_total_notional_pct <= 100:
+            raise ValueError("max_total_notional_pct must be in (0, 100]")
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,8 @@ def _trade_from_event(event: ReplayEvent) -> PortfolioTrade:
         raise ValueError("closed event has invalid numeric trade fields")
     if event.raw_entry <= 0 or event.stop <= 0 or event.stop >= event.raw_entry:
         raise ValueError("long trade requires positive stop below entry")
+    if event.net_return < -1.0:
+        raise ValueError("spot-long net return cannot be below -100%")
     if event.exit_time_ms <= event.entry_time_ms:
         raise ValueError("trade exit must occur after entry")
     return PortfolioTrade(
@@ -193,11 +199,17 @@ def simulate_portfolio(
                 reason = "INVALID_STOP_DISTANCE"
             else:
                 risk = min(desired_risk, available_risk)
+                open_notional = sum(pos["notional"] for pos in open_positions.values())
+                total_notional_cap = equity * policy.max_total_notional_pct / 100.0
+                available_notional = total_notional_cap - open_notional
                 notional = min(
                     risk / stop_distance_pct,
                     equity * policy.max_position_notional_pct / 100.0,
+                    available_notional,
                 )
-                if notional <= 0 or notional * stop_distance_pct <= 0:
+                if notional <= 0:
+                    reason = "TOTAL_NOTIONAL_LIMIT"
+                elif notional * stop_distance_pct <= 0:
                     reason = "POSITION_SIZE_ZERO"
                 else:
                     reason = None
