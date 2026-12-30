@@ -76,7 +76,7 @@ def regime_4h(candles,i,ema50,atr14):
     c=candles[i]
     trend="Bull" if c.close>ema50[i] and ema50[i]>ema50[i-10] else ("Bear" if c.close<ema50[i] and ema50[i]<ema50[i-10] else "Sideways")
     vals=[atr14[j]/candles[j].close for j in range(max(0,i-540),i) if atr14[j] is not None and candles[j].close>0]
-    if len(vals)<100:return trend,None
+    if len(vals)!=540:return trend,None
     rank=sum(v<atr14[i]/c.close for v in vals)/len(vals)
     return trend,("High" if rank>=.8 else ("Low" if rank<=.2 else "Normal"))
 

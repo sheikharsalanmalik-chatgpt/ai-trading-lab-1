@@ -1,0 +1,41 @@
+name: Stage 5 frozen OOS replay
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud_processing_authorized:
+        description: "Confirm that this cloud processor is approved for this data under the applicable Binance Vision terms."
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  independent-oos-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Require explicit cloud-processing authorization
+        env:
+          APPROVED: ${{ inputs.cloud_processing_authorized }}
+        run: |
+          if [[ "$APPROVED" != "true" ]]; then
+            echo "Blocked: no approval to process Binance Vision data on this cloud runner."
+            exit 1
+          fi
+
+      - name: Check out approved replay branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install replay package
+        run: python -m pip install -e .
+
+      - name: Retrieve and validate Binance Vision cohort, then replay
+        run: python scripts/run_stage5_oos.py --output-dir stage5-output

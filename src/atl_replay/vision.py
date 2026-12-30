@@ -1,0 +1,297 @@
+"""Checksum-verified Binance Vision historical Spot kline archive ingestion.
+
+Unlike the public REST adapter, this module reads data.binance.vision archives.
+SPOT archive timestamps from 2025-01-01 onward are microseconds and are
+normalized to the replay contract's UTC milliseconds.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import time
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Callable
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from .engine import Candle, validate_candles
+from .ingestion import (
+    BinanceRetrievalError,
+    CohortIngestionResult,
+    FROZEN_COHORT,
+    INTERVAL_MS,
+)
+from .manifest import DatasetManifest, build_manifest
+
+
+BASE_URL = "https://data.binance.vision/data/spot"
+
+
+def _aligned_end_ms(end_ms: int, interval_ms: int) -> int:
+    """Return the latest completed-candle boundary at or before end_ms."""
+    if end_ms <= 0 or interval_ms <= 0:
+        raise ValueError("end_ms and interval_ms must be positive")
+    return (end_ms // interval_ms) * interval_ms
+
+
+def download_archive_bytes(
+    url: str,
+    *,
+    opener=urlopen,
+    sleep=time.sleep,
+    max_attempts: int = 5,
+    timeout: int = 60,
+) -> bytes | None:
+    """Download one archive/checksum; 404 is represented as None."""
+    request = Request(url, headers={"User-Agent": "AI-Trading-Lab-Replay/0.2"})
+    for attempt in range(max_attempts):
+        try:
+            with opener(request, timeout=timeout) as response:
+                return response.read()
+        except HTTPError as exc:
+            if exc.code == 404:
+                return None
+            if exc.code not in (418, 429, 500, 502, 503, 504) or attempt == max_attempts - 1:
+                raise BinanceRetrievalError(f"Binance Vision HTTP {exc.code}: {url}") from exc
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                delay = max(1, int(retry_after)) if retry_after else min(2 ** attempt, 30)
+            except ValueError:
+                try:
+                    delay = max(1, int((parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()))
+                except Exception:
+                    delay = min(2 ** attempt, 30)
+            sleep(delay)
+        except URLError as exc:
+            if attempt == max_attempts - 1:
+                raise BinanceRetrievalError(f"Binance Vision network failure: {url}") from exc
+            sleep(min(2 ** attempt, 30))
+    raise BinanceRetrievalError(f"Binance Vision retries exhausted: {url}")
+
+
+def _normalize_timestamp(value: str) -> int:
+    raw = int(value)
+    # Binance Spot archive timestamps changed from milliseconds to
+    # microseconds on 2025-01-01.
+    return raw // 1000 if raw >= 1_000_000_000_000_000 else raw
+
+
+def _parse_kline_zip(payload: bytes) -> list[Candle]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            csv_names = [name for name in archive.namelist() if name.lower().endswith(".csv")]
+            if len(csv_names) != 1:
+                raise BinanceRetrievalError("expected exactly one CSV file in kline archive")
+            with archive.open(csv_names[0]) as binary:
+                text = io.TextIOWrapper(binary, encoding="utf-8", newline="")
+                rows = []
+                for row in csv.reader(text):
+                    if not row or len(row) < 8:
+                        continue
+                    try:
+                        open_time = _normalize_timestamp(row[0])
+                        close_time = _normalize_timestamp(row[6])
+                    except (TypeError, ValueError):
+                        # Ignore a possible header, but never silently ignore a malformed data row.
+                        if row[0].strip().lower() in ("open_time", "open time"):
+                            continue
+                        raise BinanceRetrievalError(f"invalid kline timestamp row: {row[:2]}")
+                    normalized = list(row)
+                    normalized[0] = str(open_time)
+                    normalized[6] = str(close_time)
+                    rows.append(Candle.from_binance(normalized))
+                return rows
+    except zipfile.BadZipFile as exc:
+        raise BinanceRetrievalError("Binance Vision archive is not a valid ZIP file") from exc
+
+
+def fetch_vision_archive(
+    url: str,
+    *,
+    archive_fetcher: Callable = download_archive_bytes,
+) -> tuple[list[Candle], str] | None:
+    payload = archive_fetcher(url)
+    if payload is None:
+        return None
+    checksum_payload = archive_fetcher(url + ".CHECKSUM")
+    if checksum_payload is None:
+        raise BinanceRetrievalError(f"missing checksum file for archive: {url}")
+    try:
+        expected = checksum_payload.decode("utf-8").strip().split()[0].lower()
+    except Exception as exc:
+        raise BinanceRetrievalError(f"invalid checksum file for archive: {url}") from exc
+    actual = hashlib.sha256(payload).hexdigest()
+    if len(expected) != 64 or actual != expected:
+        raise BinanceRetrievalError(f"SHA-256 mismatch for archive: {url}")
+    return _parse_kline_zip(payload), actual
+
+
+def _month_start(value: date) -> date:
+    return date(value.year, value.month, 1)
+
+
+def _next_month(value: date) -> date:
+    return date(value.year + (value.month == 12), 1 if value.month == 12 else value.month + 1, 1)
+
+
+def _day_range(start: date, end_inclusive: date):
+    current = start
+    while current <= end_inclusive:
+        yield current
+        current += timedelta(days=1)
+
+
+def fetch_vision_history(
+    symbol: str,
+    interval: str,
+    start_ms: int,
+    end_ms: int,
+    retrieved_at_utc: str,
+    *,
+    archive_fetcher: Callable = download_archive_bytes,
+) -> tuple[list[Candle], DatasetManifest, tuple[str, ...]]:
+    """Load monthly archives and daily partial-month archives for [start,end)."""
+    if not symbol or interval not in INTERVAL_MS or end_ms <= start_ms:
+        raise ValueError("invalid symbol, interval or requested time range")
+    try:
+        retrieved_at = datetime.fromisoformat(
+            retrieved_at_utc.replace("Z", "+00:00")
+        )
+    except (AttributeError, ValueError) as exc:
+        raise ValueError("retrieved_at_utc must be an ISO-8601 timestamp with a UTC offset") from exc
+    if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must include an explicit UTC offset")
+    retrieval_time_ms = int(retrieved_at.astimezone(timezone.utc).timestamp() * 1000)
+
+    start_dt = datetime.fromtimestamp(start_ms / 1000, timezone.utc)
+    end_dt = datetime.fromtimestamp((end_ms - 1) / 1000, timezone.utc)
+    current_month = _month_start(start_dt.date())
+    last_month = _month_start(end_dt.date())
+    candles: list[Candle] = []
+    artifact_hashes: list[tuple[str, str]] = []
+    missing_archives: list[str] = []
+
+    while current_month <= last_month:
+        next_month = _next_month(current_month)
+        month_end_ms = int(datetime.combine(next_month, datetime.min.time(), timezone.utc).timestamp() * 1000)
+        month_start_ms = int(datetime.combine(current_month, datetime.min.time(), timezone.utc).timestamp() * 1000)
+        monthly_url = (
+            f"{BASE_URL}/monthly/klines/{symbol}/{interval}/"
+            f"{symbol}-{interval}-{current_month:%Y-%m}.zip"
+        )
+        # Prefer a completed monthly archive whenever the calendar month has
+        # ended by retrieval time, even when the replay cutoff is mid-month.
+        # This keeps partial-month historical cutoffs compact after month-end.
+        use_monthly = month_end_ms <= retrieval_time_ms
+        monthly_result = fetch_vision_archive(monthly_url, archive_fetcher=archive_fetcher) if use_monthly else None
+
+        if monthly_result is not None:
+            rows, digest = monthly_result
+            candles.extend(c for c in rows if start_ms <= c.open_time < end_ms)
+            artifact_hashes.append((monthly_url.rsplit("/", 1)[-1], digest))
+        else:
+            # Missing monthly file or an incomplete final month: use daily archives.
+            day_start = max(current_month, start_dt.date())
+            day_end = min(next_month - timedelta(days=1), end_dt.date())
+            for day in _day_range(day_start, day_end):
+                daily_url = (
+                    f"{BASE_URL}/daily/klines/{symbol}/{interval}/"
+                    f"{symbol}-{interval}-{day:%Y-%m-%d}.zip"
+                )
+                daily_result = fetch_vision_archive(daily_url, archive_fetcher=archive_fetcher)
+                if daily_result is None:
+                    missing_archives.append(daily_url)
+                    continue
+                rows, digest = daily_result
+                candles.extend(c for c in rows if start_ms <= c.open_time < end_ms)
+                artifact_hashes.append((daily_url.rsplit("/", 1)[-1], digest))
+        current_month = next_month
+
+    candles, gaps = validate_candles(candles, INTERVAL_MS[interval])
+    if not candles:
+        raise BinanceRetrievalError(f"no Binance Vision history returned for {symbol} {interval}")
+    manifest = build_manifest(
+        symbol=symbol,
+        interval=interval,
+        source="Binance Vision Spot monthly/daily kline archives",
+        retrieved_at_utc=retrieved_at_utc,
+        rows=candles,
+        interval_ms=INTERVAL_MS[interval],
+        requested_start_time_ms=start_ms,
+        requested_end_time_ms=end_ms,
+        source_artifact_hashes=artifact_hashes,
+    )
+    return candles, manifest, tuple(missing_archives)
+
+
+def ingest_vision_cohort(
+    start_ms: int,
+    end_ms: int,
+    retrieved_at_utc: str,
+    *,
+    symbols=FROZEN_COHORT,
+    archive_fetcher: Callable = download_archive_bytes,
+    request_spacing_seconds: float = 0.2,
+    sleep=time.sleep,
+    monotonic=time.monotonic,
+) -> CohortIngestionResult:
+    """Fetch the frozen cohort without persisting raw candles."""
+    symbol_list = tuple(symbols)
+    if not symbol_list or len(set(symbol_list)) != len(symbol_list):
+        raise ValueError("symbols must be a nonempty unique sequence")
+    if request_spacing_seconds < 0:
+        raise ValueError("request_spacing_seconds must be nonnegative")
+
+    last_request = [None]
+
+    def throttled_fetch(url):
+        if last_request[0] is not None:
+            wait = request_spacing_seconds - (monotonic() - last_request[0])
+            if wait > 0:
+                sleep(wait)
+        result = archive_fetcher(url)
+        last_request[0] = monotonic()
+        return result
+
+    datasets = {}
+    failures = []
+    coverage_issues = []
+    for symbol in symbol_list:
+        for interval in INTERVAL_MS:
+            try:
+                interval_end_ms = _aligned_end_ms(end_ms, INTERVAL_MS[interval])
+                if interval_end_ms <= start_ms:
+                    raise ValueError(f"requested range contains no completed {interval} candle")
+                candles, manifest, missing = fetch_vision_history(
+                    symbol, interval, start_ms, interval_end_ms, retrieved_at_utc,
+                    archive_fetcher=throttled_fetch,
+                )
+                datasets[(symbol, interval)] = (candles, manifest)
+                if missing or manifest.gap_count or manifest.leading_missing_candles or manifest.trailing_missing_candles:
+                    coverage_issues.append({
+                        "symbol": symbol,
+                        "interval": interval,
+                        "missing_archives": missing,
+                        "gap_count": manifest.gap_count,
+                        "leading_missing_candles": manifest.leading_missing_candles,
+                        "trailing_missing_candles": manifest.trailing_missing_candles,
+                    })
+            except Exception as exc:
+                failures.append({
+                    "symbol": symbol,
+                    "interval": interval,
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                })
+
+    return CohortIngestionResult(
+        symbols=symbol_list,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        datasets=datasets,
+        failures=tuple(failures),
+        coverage_issues=tuple(coverage_issues),
+    )
