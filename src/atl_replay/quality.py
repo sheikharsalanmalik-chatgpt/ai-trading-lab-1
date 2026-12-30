@@ -7,6 +7,7 @@ field is NOT_EVALUABLE, never an implicit pass.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Optional, Sequence
 
 
@@ -29,8 +30,8 @@ class MarketQualityPolicy:
             self.min_ask_depth_usd,
             self.max_next_30d_unlock_pct_circulating,
         )
-        if any(value < 0 for value in numeric):
-            raise ValueError("quality thresholds must be nonnegative")
+        if any(not isinstance(value, (int, float)) or not isfinite(value) or value < 0 for value in numeric):
+            raise ValueError("quality thresholds must be finite nonnegative numbers")
         if type(self.max_snapshot_age_seconds) is not int or self.max_snapshot_age_seconds < 0:
             raise ValueError("max_snapshot_age_seconds must be a nonnegative integer")
 
@@ -77,8 +78,8 @@ def evaluate_market_quality(
     missing: list[str] = []
     failures: list[str] = []
 
-    if not evidence.symbol or evidence.signal_time_ms < 0:
-        raise ValueError("symbol and nonnegative signal_time_ms are required")
+    if not evidence.symbol or type(evidence.signal_time_ms) is not int or evidence.signal_time_ms < 0:
+        raise ValueError("symbol and nonnegative integer signal_time_ms are required")
 
     required = {
         "snapshot_as_of_ms": evidence.snapshot_as_of_ms,
@@ -92,6 +93,21 @@ def evaluate_market_quality(
     for name, value in required.items():
         if value is None:
             missing.append(name)
+    for name in ("snapshot_as_of_ms", "available_at_ms"):
+        value = getattr(evidence, name)
+        if value is not None and (type(value) is not int or value < 0):
+            missing.append(f"{name}_invalid")
+    numeric_evidence = (
+        "quote_turnover_usd_24h", "spread_bps", "bid_depth_usd",
+        "ask_depth_usd", "circulating_supply",
+        "next_30d_unlock_pct_circulating",
+    )
+    for name in numeric_evidence:
+        value = getattr(evidence, name)
+        if value is not None and (
+            not isinstance(value, (int, float)) or not isfinite(value)
+        ):
+            missing.append(f"{name}_invalid")
 
     if policy.require_verified_token_identity and evidence.token_identity_verified is None:
         missing.append("token_identity_verified")
