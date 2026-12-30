@@ -33,7 +33,7 @@ class PortfolioRiskPolicy:
             self.max_position_notional_pct,
             self.max_total_notional_pct,
         )
-        if any(not isinstance(v, (int, float)) or not isfinite(v) for v in numbers):
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) for v in numbers):
             raise ValueError("portfolio policy values must be finite numbers")
         if self.starting_equity <= 0:
             raise ValueError("starting_equity must be positive")
