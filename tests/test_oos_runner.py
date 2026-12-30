@@ -78,3 +78,26 @@ def test_final_archive_preflight_reports_missing_sidecars():
     assert calls == 54
     assert len(unavailable) == 1
     assert unavailable[0]["reason"] == "checksum_not_published"
+
+
+
+def test_unexpected_ingestion_exception_writes_failure_report(tmp_path, monkeypatch):
+    import json
+    import sys
+    import scripts.run_stage5_oos as runner
+
+    monkeypatch.setattr(runner, "check_final_daily_archives", lambda: [])
+    def fail_ingestion(*args, **kwargs):
+        raise RuntimeError("synthetic archive transport failure")
+    monkeypatch.setattr(runner, "ingest_vision_cohort", fail_ingestion)
+    monkeypatch.setattr(
+        sys, "argv",
+        ["run_stage5_oos.py", "--output-dir", str(tmp_path)],
+    )
+
+    assert runner.main() == 3
+    report = json.loads((tmp_path / "stage5_ingestion_report.json").read_text())
+    assert report["status"] == "FAILED_INGESTION_EXCEPTION"
+    assert report["error_type"] == "RuntimeError"
+    assert "synthetic archive transport failure" in report["error_message"]
+    assert report["datasets_expected"] == 54
