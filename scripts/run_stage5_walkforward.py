@@ -142,6 +142,9 @@ def main() -> int:
             raise ValueError("symbols must be a nonempty unique comma-separated list")
         if not {"BTCUSDT", "ETHUSDT"}.issubset(symbols):
             raise ValueError("symbols must include BTCUSDT and ETHUSDT benchmarks")
+        if not set(symbols).issubset(set(FROZEN_COHORT)):
+            raise ValueError("symbols must be selected from the approved frozen 27-symbol cohort")
+        cohort_scope = "FULL_FROZEN_27" if set(symbols) == set(FROZEN_COHORT) else "SUBSET_SENSITIVITY_NOT_FULL_COHORT"
         windows = build_walk_forward_windows(window_start, window_end)
         if not windows:
             raise ValueError("selected date range does not contain a complete 6/1/1 walk-forward window")
@@ -199,6 +202,7 @@ def main() -> int:
         "walkforward_window_start_utc": window_start.isoformat(),
         "walkforward_window_end_utc_exclusive": window_end.isoformat(),
         "symbols_expected": list(symbols),
+        "cohort_scope": cohort_scope,
         "dataset_count": len(ingestion.datasets),
         "datasets_expected": len(symbols) * 2,
         "failures": ingestion.failures,
@@ -263,6 +267,7 @@ def main() -> int:
         "history_start_utc": history_start.isoformat(),
         "history_end_utc": history_end.isoformat(),
         "symbols": list(symbols),
+        "cohort_scope": cohort_scope,
         "window_count": len(result.windows),
         "windows": [asdict(item.window) for item in result.windows],
         "total_events": result.total_events,
