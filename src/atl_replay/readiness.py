@@ -34,6 +34,10 @@ def _audit_ingestion(report: dict[str, Any]) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
     if report.get("status") != "COMPLETE":
         issues.append({"code": "ingestion_report_not_complete", "detail": str(report.get("status"))})
+    if report.get("symbols_expected") != list(FROZEN_COHORT):
+        issues.append({"code": "ingestion_symbol_scope_mismatch", "detail": "expected frozen 27-symbol cohort in canonical order"})
+    if report.get("datasets_expected") != len(FROZEN_COHORT) * len(REQUIRED_INTERVALS):
+        issues.append({"code": "ingestion_expected_dataset_count_mismatch", "detail": str(report.get("datasets_expected"))})
     manifests = report.get("manifests")
     if not isinstance(manifests, list):
         return issues + [{"code": "ingestion_manifests_missing", "detail": "manifests must be an array"}]
@@ -57,7 +61,8 @@ def _audit_ingestion(report: dict[str, Any]) -> list[dict[str, str]]:
             value = row.get(field)
             if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value.lower()):
                 issues.append({"code": "invalid_manifest_hash", "detail": f"{key!r}:{field}"})
-        if row.get("gap_count") != 0 or row.get("leading_missing_candles") != 0 or row.get("trailing_missing_candles") != 0:
+        counts = (row.get("gap_count"), row.get("leading_missing_candles"), row.get("trailing_missing_candles"))
+        if any(type(value) is not int or value != 0 for value in counts):
             issues.append({"code": "candle_gaps_or_boundary_missing", "detail": repr(key)})
         start, end = row.get("requested_start_time_ms"), row.get("requested_end_time_ms")
         if type(start) is not int or type(end) is not int or end <= start:
