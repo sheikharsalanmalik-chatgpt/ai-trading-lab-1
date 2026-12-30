@@ -121,45 +121,45 @@ def evaluate_market_quality(
         if evidence.next_30d_unlock_pct_circulating is None:
             missing.append("next_30d_unlock_pct_circulating")
 
-    if evidence.snapshot_as_of_ms is not None:
+    if type(evidence.snapshot_as_of_ms) is int and evidence.snapshot_as_of_ms >= 0:
         if evidence.snapshot_as_of_ms > evidence.signal_time_ms:
             missing.append("snapshot_is_after_signal_time")
         elif evidence.signal_time_ms - evidence.snapshot_as_of_ms > policy.max_snapshot_age_seconds * 1000:
             missing.append("snapshot_stale_at_signal_time")
 
-    if evidence.available_at_ms is not None and evidence.available_at_ms > evidence.signal_time_ms:
+    if type(evidence.available_at_ms) is int and evidence.available_at_ms >= 0 and evidence.available_at_ms > evidence.signal_time_ms:
         missing.append("evidence_not_yet_public_at_signal_time")
 
-    if not evidence.source_ids or any(not isinstance(item, str) or not item.strip() for item in evidence.source_ids):
+    if not isinstance(evidence.source_ids, (tuple, list)) or not evidence.source_ids or any(not isinstance(item, str) or not item.strip() for item in evidence.source_ids):
         missing.append("source_provenance")
 
     if evidence.point_in_time_universe_member is False:
         failures.append("not_in_point_in_time_universe")
-    if evidence.quote_turnover_usd_24h is not None:
+    if isinstance(evidence.quote_turnover_usd_24h, (int, float)) and not isinstance(evidence.quote_turnover_usd_24h, bool) and isfinite(evidence.quote_turnover_usd_24h):
         if evidence.quote_turnover_usd_24h < policy.min_quote_turnover_usd_24h:
             failures.append("quote_turnover_below_minimum")
         if evidence.quote_turnover_usd_24h < 0:
             failures.append("negative_quote_turnover")
-    if evidence.spread_bps is not None:
+    if isinstance(evidence.spread_bps, (int, float)) and not isinstance(evidence.spread_bps, bool) and isfinite(evidence.spread_bps):
         if evidence.spread_bps > policy.max_spread_bps:
             failures.append("spread_above_maximum")
         if evidence.spread_bps < 0:
             failures.append("negative_spread")
-    if evidence.bid_depth_usd is not None:
+    if isinstance(evidence.bid_depth_usd, (int, float)) and not isinstance(evidence.bid_depth_usd, bool) and isfinite(evidence.bid_depth_usd):
         if evidence.bid_depth_usd < policy.min_bid_depth_usd:
             failures.append("bid_depth_below_minimum")
         if evidence.bid_depth_usd < 0:
             failures.append("negative_bid_depth")
-    if evidence.ask_depth_usd is not None:
+    if isinstance(evidence.ask_depth_usd, (int, float)) and not isinstance(evidence.ask_depth_usd, bool) and isfinite(evidence.ask_depth_usd):
         if evidence.ask_depth_usd < policy.min_ask_depth_usd:
             failures.append("ask_depth_below_minimum")
         if evidence.ask_depth_usd < 0:
             failures.append("negative_ask_depth")
     if policy.require_verified_token_identity and evidence.token_identity_verified is False:
         failures.append("token_identity_not_verified")
-    if evidence.circulating_supply is not None and evidence.circulating_supply <= 0:
+    if isinstance(evidence.circulating_supply, (int, float)) and not isinstance(evidence.circulating_supply, bool) and isfinite(evidence.circulating_supply) and evidence.circulating_supply <= 0:
         failures.append("circulating_supply_not_positive")
-    if evidence.next_30d_unlock_pct_circulating is not None:
+    if isinstance(evidence.next_30d_unlock_pct_circulating, (int, float)) and not isinstance(evidence.next_30d_unlock_pct_circulating, bool) and isfinite(evidence.next_30d_unlock_pct_circulating):
         if evidence.next_30d_unlock_pct_circulating < 0:
             failures.append("negative_unlock_percentage")
         elif evidence.next_30d_unlock_pct_circulating > policy.max_next_30d_unlock_pct_circulating:
@@ -233,7 +233,10 @@ def load_quality_evidence(payload: dict) -> dict[tuple[str, int], MarketQualityE
         if not isinstance(raw, dict):
             raise ValueError(f"quality evidence row {index} must be an object")
         try:
-            evidence = MarketQualityEvidence(**raw)
+            normalized = dict(raw)
+            if isinstance(normalized.get("source_ids"), list):
+                normalized["source_ids"] = tuple(normalized["source_ids"])
+            evidence = MarketQualityEvidence(**normalized)
         except TypeError as exc:
             raise ValueError(f"quality evidence row {index} does not match schema: {exc}") from exc
         key = (evidence.symbol, evidence.signal_time_ms)
