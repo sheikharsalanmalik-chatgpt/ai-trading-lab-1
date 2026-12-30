@@ -29,7 +29,7 @@ def main():
             "start_utc_inclusive": args.start, "end_utc_exclusive": args.end_exclusive,
             "max_resolution_ms": args.max_resolution_ms, "provider_queries_performed": False,
             "market_data_downloaded": False}
-        Path(args.output).write_text(json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\\n", encoding="utf-8")
+        Path(args.output).write_text(json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         print(json.dumps({k:v for k,v in report.items() if k != "decisions"}, sort_keys=True))
         return 0 if report["status"] == "COVERAGE_COMPLETE" else 1
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
