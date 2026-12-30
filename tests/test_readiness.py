@@ -130,3 +130,12 @@ def test_manifest_interval_and_gap_details_are_checked(tmp_path):
     codes = {x["code"] for x in report["issues"]}
     assert "dataset_interval_ms_mismatch" in codes
     assert "manifest_gap_details_nonempty" in codes
+
+def test_off_grid_candle_bounds_block_readiness(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["manifests"][0]["first_open_time_ms"] += 1
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "observed_candle_timestamp_off_grid" for x in report["issues"])
