@@ -1,10 +1,13 @@
 import pytest
+from types import SimpleNamespace
 
 from atl_replay.quality import (
     MarketQualityEvidence,
     MarketQualityPolicy,
     evaluate_market_quality,
     evaluate_quality_batch,
+    evaluate_signal_quality,
+    load_quality_evidence,
 )
 
 
@@ -167,3 +170,49 @@ def test_malformed_source_provenance_blocks_pass_without_crashing():
     result = evaluate_market_quality(evidence(source_ids=(None,)), policy())
     assert result.status == "NOT_EVALUABLE"
     assert "source_provenance" in result.reasons
+
+
+def test_signal_evaluation_fails_closed_when_evidence_is_missing():
+    signals = [SimpleNamespace(symbol="ABCUSDT", signal_time_ms=NOW, family="Trend")]
+    passed, results = evaluate_signal_quality(signals, {}, policy())
+    assert passed == ()
+    assert results[("ABCUSDT", NOW)].status == "NOT_EVALUABLE"
+    assert "evidence_missing_for_signal_time" in results[("ABCUSDT", NOW)].reasons
+
+
+def test_one_quality_snapshot_can_cover_multiple_families_at_same_timestamp():
+    signals = [
+        SimpleNamespace(symbol="ABCUSDT", signal_time_ms=NOW, family="Trend"),
+        SimpleNamespace(symbol="ABCUSDT", signal_time_ms=NOW, family="Breakout"),
+    ]
+    passed, results = evaluate_signal_quality(
+        signals, {("ABCUSDT", NOW): evidence()}, policy()
+    )
+    assert len(passed) == 2
+    assert len(results) == 1
+    assert results[("ABCUSDT", NOW)].status == "PASS"
+
+
+def test_quality_evidence_loader_rejects_duplicate_symbol_timestamp():
+    row = {
+        "symbol": "ABCUSDT",
+        "signal_time_ms": NOW,
+        "snapshot_as_of_ms": NOW - 60_000,
+        "available_at_ms": NOW - 60_000,
+        "quote_turnover_usd_24h": 2_000_000,
+        "spread_bps": 8,
+        "bid_depth_usd": 100_000,
+        "ask_depth_usd": 120_000,
+        "token_identity_verified": True,
+        "circulating_supply": 1_000_000,
+        "next_30d_unlock_pct_circulating": 0.5,
+        "point_in_time_universe_member": True,
+        "source_ids": ["exchange-snapshot:123"],
+    }
+    with pytest.raises(ValueError, match="duplicate quality evidence"):
+        load_quality_evidence({"evidence": [row, row]})
+
+
+def test_quality_evidence_loader_requires_evidence_array():
+    with pytest.raises(ValueError, match="evidence array"):
+        load_quality_evidence({"rows": []})
