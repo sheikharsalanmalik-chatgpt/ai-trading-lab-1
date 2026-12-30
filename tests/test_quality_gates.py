@@ -119,3 +119,22 @@ def test_batch_keeps_each_symbols_result_separate():
     rows = (evidence(), evidence(symbol="XYZUSDT", quote_turnover_usd_24h=1))
     results = evaluate_quality_batch(rows, policy())
     assert [item.status for item in results] == ["PASS", "FAIL"]
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_numeric_evidence_is_not_evaluable(bad_value):
+    result = evaluate_market_quality(evidence(spread_bps=bad_value), policy())
+    assert result.status == "NOT_EVALUABLE"
+    assert "spread_bps_invalid" in result.reasons
+
+
+def test_non_finite_policy_threshold_is_rejected():
+    with pytest.raises(ValueError, match="finite nonnegative"):
+        MarketQualityPolicy(
+            min_quote_turnover_usd_24h=float("nan"),
+            max_spread_bps=30,
+            min_bid_depth_usd=25_000,
+            min_ask_depth_usd=25_000,
+            max_snapshot_age_seconds=300,
+            max_next_30d_unlock_pct_circulating=2.0,
+        )
