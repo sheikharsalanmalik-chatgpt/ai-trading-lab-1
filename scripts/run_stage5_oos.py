@@ -238,6 +238,7 @@ def main() -> int:
         "events": all_events,
     })
 
+    portfolio_report = None
     if portfolio_policy is not None:
         portfolio_payload = {
             "replay_version": "0.2",
@@ -287,6 +288,11 @@ def main() -> int:
         "errors": replay.errors,
         "combined_ledger_sha256": replay.ledger_sha256,
         "summaries": summaries,
+        "portfolio_simulation": (
+            {"status": "COMPLETE" if portfolio_report["complete"] else "INCOMPLETE",
+             "variant_count": portfolio_report["variant_count"]}
+            if portfolio_report is not None else {"status": "NOT_RUN_POLICY_REQUIRED"}
+        ),
         "limitations": [
             "Sequential trade-return compounding is not a portfolio equity curve.",
             "Portfolio drawdown and capital allocation are not inferred by this report.",
@@ -304,7 +310,11 @@ def main() -> int:
         "benchmark_issues": replay.benchmark_issue_count,
         "ledger_sha256": replay.ledger_sha256,
     }, indent=2))
-    return 0 if replay.complete else 4
+    if not replay.complete:
+        return 4
+    if portfolio_report is not None and not portfolio_report["complete"]:
+        return 5
+    return 0
 
 
 if __name__ == "__main__":
