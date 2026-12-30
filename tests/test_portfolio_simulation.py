@@ -122,3 +122,20 @@ def test_policy_rejects_invalid_risk_limits():
         policy(risk_per_trade_pct=0)
     with pytest.raises(ValueError):
         policy(max_positions=0)
+
+
+def test_aggregate_gross_exposure_cap_prevents_multiple_full_equity_positions():
+    rows = [
+        event("AAA", 1, 10, 0.0, stop=99.0),
+        event("BBB", 2, 11, 0.0, stop=99.0),
+    ]
+    result = simulate_portfolio(rows, policy(max_positions=4, max_total_open_risk_pct=10))
+    assert result.accepted_trades == 1
+    rejected = [d for d in result.decisions if d.status == "REJECTED"]
+    assert len(rejected) == 1
+    assert rejected[0].reason == "TOTAL_NOTIONAL_LIMIT"
+
+
+def test_spot_trade_cannot_lose_more_than_its_entire_notional():
+    with pytest.raises(ValueError, match="below -100%"):
+        simulate_portfolio([event("AAA", 1, 2, -1.01)], policy())
