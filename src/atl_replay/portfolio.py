@@ -102,11 +102,17 @@ def _trade_from_event(event: ReplayEvent) -> PortfolioTrade:
     if (
         event.entry_time_ms is None or event.exit_time_ms is None
         or event.raw_entry is None or event.stop is None
-        or event.net_return is None or not event.dataset_hash
+        or event.net_return is None or not isinstance(event.dataset_hash, str)
+        or not event.dataset_hash.strip()
     ):
         raise ValueError("closed event lacks required portfolio sizing/exit fields")
+    timestamps = (event.signal_time_ms, event.entry_time_ms, event.exit_time_ms)
+    if any(type(value) is not int or value < 0 for value in timestamps):
+        raise ValueError("closed event has invalid timestamps")
+    if any(not isinstance(value, str) or not value.strip() for value in (event.symbol, event.family)):
+        raise ValueError("closed event has invalid symbol or family")
     values = (event.raw_entry, event.stop, event.net_return)
-    if any(not isinstance(v, (int, float)) or not isfinite(v) for v in values):
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) for value in values):
         raise ValueError("closed event has invalid numeric trade fields")
     if event.raw_entry <= 0 or event.stop <= 0 or event.stop >= event.raw_entry:
         raise ValueError("long trade requires positive stop below entry")
