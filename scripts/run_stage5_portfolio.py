@@ -15,60 +15,11 @@ import json
 from pathlib import Path
 import sys
 
-from atl_replay.ledger import ReplayEvent
-from atl_replay.portfolio import PortfolioRiskPolicy, simulate_portfolio
+from atl_replay.portfolio import PortfolioRiskPolicy
+from atl_replay.portfolio_report import build_portfolio_report
 
-
-EVENT_FIELDS = {item.name for item in fields(ReplayEvent)}
-
-
-def build_report(payload: dict, policy: PortfolioRiskPolicy) -> dict:
-    if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
-        raise ValueError("input must be a Stage 5 event-ledger object with an events array")
-    groups = defaultdict(list)
-    for row in payload["events"]:
-        if not isinstance(row, dict):
-            raise ValueError("each event-ledger row must be an object")
-        try:
-            event = ReplayEvent(**{key: value for key, value in row.items() if key in EVENT_FIELDS})
-        except TypeError as exc:
-            raise ValueError(f"event row does not match replay schema: {exc}") from exc
-        key = (
-            row.get("window_index"),
-            row.get("period"),
-            event.family,
-            event.horizon_hours,
-            event.slippage_bps_per_side,
-            event.fee_bps_per_side,
-        )
-        groups[key].append(event)
-
-    reports = []
-    for key, events in sorted(groups.items(), key=lambda item: tuple("" if v is None else str(v) for v in item[0])):
-        result = simulate_portfolio(events, policy)
-        reports.append({
-            "window_index": key[0],
-            "period": key[1],
-            "family": key[2],
-            "horizon_hours": key[3],
-            "slippage_bps_per_side": key[4],
-            "fee_bps_per_side": key[5],
-            **asdict(result),
-            "complete": result.complete,
-        })
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    return {
-        "schema_version": "stage5-portfolio-report-v0.1",
-        "source_replay_version": payload.get("replay_version"),
-        "source_event_count": len(payload["events"]),
-        "source_ledger_sha256": hashlib.sha256(encoded).hexdigest(),
-        "simulation_policy": asdict(policy),
-        "variant_count": len(reports),
-        "complete": bool(reports) and all(item["complete"] for item in reports),
-        "allocation_scope": "INDEPENDENT_FAMILY_HORIZON_COST_VARIANTS_NOT_A_CROSS_FAMILY_COMBINED_PORTFOLIO",
-        "drawdown_basis": "REALIZED_EQUITY_ONLY_NO_INTRATRADE_MARK_TO_MARKET",
-        "variants": reports,
-    }
+# Kept as a compatibility alias for the runner's unit tests and CLI callers.
+build_report = build_portfolio_report
 
 
 def main() -> int:
