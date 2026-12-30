@@ -248,6 +248,7 @@ def main() -> int:
         "events": event_rows,
     })
 
+    portfolio_report = None
     if portfolio_policy is not None:
         portfolio_payload = {
             "replay_version": "0.2",
@@ -297,6 +298,11 @@ def main() -> int:
         "maturity_pending_events": sum(item.maturity_pending_events for item in result.windows),
         "combined_ledger_sha256": combined_hash,
         "summaries": build_summaries(result),
+        "portfolio_simulation": (
+            {"status": "COMPLETE" if portfolio_report["complete"] else "INCOMPLETE",
+             "variant_count": portfolio_report["variant_count"]}
+            if portfolio_report is not None else {"status": "NOT_RUN_POLICY_REQUIRED"}
+        ),
         "errors": errors,
         "methodology": [
             "Development, validation and test periods are replayed separately with the same frozen rules; development/validation metrics are descriptive only and are not used for fitting or selection.",
@@ -320,7 +326,11 @@ def main() -> int:
         "maturity_pending": summary["maturity_pending_events"],
         "ledger_sha256": combined_hash,
     }, indent=2))
-    return 0 if result.complete else 4
+    if not result.complete:
+        return 4
+    if portfolio_report is not None and not portfolio_report["complete"]:
+        return 5
+    return 0
 
 
 if __name__ == "__main__":
