@@ -1,0 +1,172 @@
+"""Fail-closed, point-in-time market-quality evidence gates.
+
+This module does not fetch or invent liquidity/token metadata. Callers must supply
+source-backed snapshots and an explicit policy. A missing or non-point-in-time
+field is NOT_EVALUABLE, never an implicit pass.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional, Sequence
+
+
+@dataclass(frozen=True)
+class MarketQualityPolicy:
+    min_quote_turnover_usd_24h: float
+    max_spread_bps: float
+    min_bid_depth_usd: float
+    min_ask_depth_usd: float
+    max_snapshot_age_seconds: int
+    max_next_30d_unlock_pct_circulating: float
+    require_verified_token_identity: bool = True
+    require_supply_and_unlock_data: bool = True
+
+    def __post_init__(self) -> None:
+        numeric = (
+            self.min_quote_turnover_usd_24h,
+            self.max_spread_bps,
+            self.min_bid_depth_usd,
+            self.min_ask_depth_usd,
+            self.max_next_30d_unlock_pct_circulating,
+        )
+        if any(value < 0 for value in numeric):
+            raise ValueError("quality thresholds must be nonnegative")
+        if type(self.max_snapshot_age_seconds) is not int or self.max_snapshot_age_seconds < 0:
+            raise ValueError("max_snapshot_age_seconds must be a nonnegative integer")
+
+
+@dataclass(frozen=True)
+class MarketQualityEvidence:
+    symbol: str
+    signal_time_ms: int
+    snapshot_as_of_ms: Optional[int]
+    available_at_ms: Optional[int]
+    quote_turnover_usd_24h: Optional[float]
+    spread_bps: Optional[float]
+    bid_depth_usd: Optional[float]
+    ask_depth_usd: Optional[float]
+    token_identity_verified: Optional[bool]
+    circulating_supply: Optional[float]
+    next_30d_unlock_pct_circulating: Optional[float]
+    point_in_time_universe_member: Optional[bool]
+    source_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class QualityGateResult:
+    symbol: str
+    status: str
+    reasons: tuple[str, ...]
+    evidence_as_of_ms: Optional[int]
+    source_ids: tuple[str, ...]
+
+    @property
+    def eligible(self) -> bool:
+        return self.status == "PASS"
+
+
+def evaluate_market_quality(
+    evidence: MarketQualityEvidence,
+    policy: MarketQualityPolicy,
+) -> QualityGateResult:
+    """Evaluate evidence strictly as it was available at the signal timestamp.
+
+    FAIL means a measured policy breach. NOT_EVALUABLE means required evidence
+    is missing, stale, future-dated, or lacks provenance. Both block eligibility.
+    """
+    missing: list[str] = []
+    failures: list[str] = []
+
+    if not evidence.symbol or evidence.signal_time_ms < 0:
+        raise ValueError("symbol and nonnegative signal_time_ms are required")
+
+    required = {
+        "snapshot_as_of_ms": evidence.snapshot_as_of_ms,
+        "available_at_ms": evidence.available_at_ms,
+        "quote_turnover_usd_24h": evidence.quote_turnover_usd_24h,
+        "spread_bps": evidence.spread_bps,
+        "bid_depth_usd": evidence.bid_depth_usd,
+        "ask_depth_usd": evidence.ask_depth_usd,
+        "point_in_time_universe_member": evidence.point_in_time_universe_member,
+    }
+    for name, value in required.items():
+        if value is None:
+            missing.append(name)
+
+    if policy.require_verified_token_identity and evidence.token_identity_verified is None:
+        missing.append("token_identity_verified")
+    if policy.require_supply_and_unlock_data:
+        if evidence.circulating_supply is None:
+            missing.append("circulating_supply")
+        if evidence.next_30d_unlock_pct_circulating is None:
+            missing.append("next_30d_unlock_pct_circulating")
+
+    if evidence.snapshot_as_of_ms is not None:
+        if evidence.snapshot_as_of_ms > evidence.signal_time_ms:
+            missing.append("snapshot_is_after_signal_time")
+        elif evidence.signal_time_ms - evidence.snapshot_as_of_ms > policy.max_snapshot_age_seconds * 1000:
+            missing.append("snapshot_stale_at_signal_time")
+
+    if evidence.available_at_ms is not None and evidence.available_at_ms > evidence.signal_time_ms:
+        missing.append("evidence_not_yet_public_at_signal_time")
+
+    if not evidence.source_ids or any(not item.strip() for item in evidence.source_ids):
+        missing.append("source_provenance")
+
+    if evidence.point_in_time_universe_member is False:
+        failures.append("not_in_point_in_time_universe")
+    if evidence.quote_turnover_usd_24h is not None:
+        if evidence.quote_turnover_usd_24h < policy.min_quote_turnover_usd_24h:
+            failures.append("quote_turnover_below_minimum")
+        if evidence.quote_turnover_usd_24h < 0:
+            failures.append("negative_quote_turnover")
+    if evidence.spread_bps is not None:
+        if evidence.spread_bps > policy.max_spread_bps:
+            failures.append("spread_above_maximum")
+        if evidence.spread_bps < 0:
+            failures.append("negative_spread")
+    if evidence.bid_depth_usd is not None:
+        if evidence.bid_depth_usd < policy.min_bid_depth_usd:
+            failures.append("bid_depth_below_minimum")
+        if evidence.bid_depth_usd < 0:
+            failures.append("negative_bid_depth")
+    if evidence.ask_depth_usd is not None:
+        if evidence.ask_depth_usd < policy.min_ask_depth_usd:
+            failures.append("ask_depth_below_minimum")
+        if evidence.ask_depth_usd < 0:
+            failures.append("negative_ask_depth")
+    if policy.require_verified_token_identity and evidence.token_identity_verified is False:
+        failures.append("token_identity_not_verified")
+    if evidence.circulating_supply is not None and evidence.circulating_supply <= 0:
+        failures.append("circulating_supply_not_positive")
+    if evidence.next_30d_unlock_pct_circulating is not None:
+        if evidence.next_30d_unlock_pct_circulating < 0:
+            failures.append("negative_unlock_percentage")
+        elif evidence.next_30d_unlock_pct_circulating > policy.max_next_30d_unlock_pct_circulating:
+            failures.append("next_30d_unlock_above_maximum")
+
+    if failures:
+        status = "FAIL"
+    elif missing:
+        status = "NOT_EVALUABLE"
+    else:
+        status = "PASS"
+
+    return QualityGateResult(
+        symbol=evidence.symbol,
+        status=status,
+        reasons=tuple(sorted(set(failures + missing))),
+        evidence_as_of_ms=evidence.snapshot_as_of_ms,
+        source_ids=tuple(sorted(set(evidence.source_ids))),
+    )
+
+
+def evaluate_quality_batch(
+    evidence_rows: Sequence[MarketQualityEvidence],
+    policy: MarketQualityPolicy,
+) -> tuple[QualityGateResult, ...]:
+    """Evaluate a batch without allowing one symbol's evidence to fill another's."""
+    symbols = [row.symbol for row in evidence_rows]
+    if len(symbols) != len(set(symbols)):
+        raise ValueError("quality evidence batch must contain one row per symbol")
+    return tuple(evaluate_market_quality(row, policy) for row in evidence_rows)
