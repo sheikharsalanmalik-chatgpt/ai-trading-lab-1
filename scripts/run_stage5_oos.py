@@ -18,6 +18,7 @@ from atl_replay.ingestion import FROZEN_COHORT
 from atl_replay.execution import FAMILIES
 from atl_replay.vision import BASE_URL, download_archive_bytes, ingest_vision_cohort
 from atl_replay.replay import run_cohort_replay
+from atl_replay.portfolio_report import add_portfolio_arguments, portfolio_policy_from_args, build_portfolio_report
 
 
 UTC = timezone.utc
@@ -128,7 +129,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="stage5-output")
     parser.add_argument("--request-spacing-seconds", type=float, default=0.2)
+    add_portfolio_arguments(parser)
     args = parser.parse_args()
+    try:
+        portfolio_policy = portfolio_policy_from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     now = datetime.now(UTC)
     output_dir = Path(args.output_dir)
@@ -231,6 +237,21 @@ def main() -> int:
         "combined_ledger_sha256": replay.ledger_sha256,
         "events": all_events,
     })
+
+    if portfolio_policy is not None:
+        portfolio_payload = {
+            "replay_version": "0.2",
+            "event_count": len(all_events),
+            "combined_ledger_sha256": replay.ledger_sha256,
+            "events": all_events,
+        }
+        portfolio_report = build_portfolio_report(portfolio_payload, portfolio_policy)
+        write_json(output_dir / "stage5_portfolio_report.json", portfolio_report)
+    else:
+        write_json(output_dir / "stage5_portfolio_report_status.json", {
+            "status": "NOT_RUN_POLICY_REQUIRED",
+            "message": "Supply all --portfolio-* risk-policy inputs to run the portfolio simulator.",
+        })
 
     grouped = defaultdict(list)
     for family in sorted(FAMILIES):
