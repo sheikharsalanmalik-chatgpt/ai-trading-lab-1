@@ -190,3 +190,52 @@ def evaluate_quality_batch(
     if len(symbols) != len(set(symbols)):
         raise ValueError("quality evidence batch must contain one row per symbol")
     return tuple(evaluate_market_quality(row, policy) for row in evidence_rows)
+
+
+
+def evaluate_signal_quality(
+    signals: Sequence,
+    evidence_by_signal: dict[tuple[str, int], MarketQualityEvidence],
+    policy: MarketQualityPolicy,
+) -> tuple[tuple, dict[tuple[str, int], QualityGateResult]]:
+    """Evaluate each raw signal independently; missing evidence never passes."""
+    passed = []
+    results: dict[tuple[str, int], QualityGateResult] = {}
+    for signal in signals:
+        key = (signal.symbol, signal.signal_time_ms)
+        if key in results:
+            continue
+        evidence = evidence_by_signal.get(key)
+        if evidence is None:
+            result = QualityGateResult(
+                symbol=signal.symbol,
+                status="NOT_EVALUABLE",
+                reasons=("evidence_missing_for_signal_time",),
+                evidence_as_of_ms=None,
+                source_ids=(),
+            )
+        else:
+            result = evaluate_market_quality(evidence, policy)
+        results[key] = result
+        if result.eligible:
+            passed.append(signal)
+    return tuple(passed), results
+
+
+def load_quality_evidence(payload: dict) -> dict[tuple[str, int], MarketQualityEvidence]:
+    """Parse a source-backed evidence payload keyed by symbol and signal time."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("evidence"), list):
+        raise ValueError("quality evidence file must be an object with an evidence array")
+    rows = {}
+    for index, raw in enumerate(payload["evidence"]):
+        if not isinstance(raw, dict):
+            raise ValueError(f"quality evidence row {index} must be an object")
+        try:
+            evidence = MarketQualityEvidence(**raw)
+        except TypeError as exc:
+            raise ValueError(f"quality evidence row {index} does not match schema: {exc}") from exc
+        key = (evidence.symbol, evidence.signal_time_ms)
+        if key in rows:
+            raise ValueError(f"duplicate quality evidence for {key[0]} at {key[1]}")
+        rows[key] = evidence
+    return rows
