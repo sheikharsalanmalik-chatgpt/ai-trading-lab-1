@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .ingestion import FROZEN_COHORT
+from .ingestion import FROZEN_COHORT, INTERVAL_MS
 from .coverage import REQUIRED_QUALITY_FIELDS
 
 OOS_START_UTC = "2026-10-18T12:00:00+00:00"
@@ -68,10 +68,26 @@ def _audit_ingestion(report: dict[str, Any]) -> list[dict[str, str]]:
         if type(start) is not int or type(end) is not int or end <= start:
             issues.append({"code": "invalid_requested_range", "detail": repr(key)})
         else:
-            # Required OOS interval is checked against the declared dataset request range.
+            # A declared request range is not proof that returned candles cover it.
             oos_start_ms, oos_end_ms = 1792324800000, 1797508800000
             if start > oos_start_ms or end < oos_end_ms:
                 issues.append({"code": "dataset_range_does_not_cover_oos", "detail": repr(key)})
+            interval_ms = INTERVAL_MS[key[1]]
+            first, last = row.get("first_open_time_ms"), row.get("last_open_time_ms")
+            if type(first) is not int or type(last) is not int or first > last:
+                issues.append({"code": "invalid_observed_candle_bounds", "detail": repr(key)})
+            else:
+                expected_first = ((oos_start_ms + interval_ms - 1) // interval_ms) * interval_ms
+                expected_last = ((oos_end_ms - 1) // interval_ms) * interval_ms
+                if first > expected_first or last < expected_last:
+                    issues.append({"code": "observed_candles_do_not_cover_oos", "detail": repr(key)})
+                expected_rows = (last - first) // interval_ms + 1
+                if (last - first) % interval_ms != 0 or row["row_count"] != expected_rows:
+                    issues.append({"code": "observed_candle_count_inconsistent", "detail": repr(key)})
+            if row.get("interval_ms") != interval_ms:
+                issues.append({"code": "dataset_interval_ms_mismatch", "detail": repr(key)})
+        if row.get("gaps") not in ([], ()):
+            issues.append({"code": "manifest_gap_details_nonempty", "detail": repr(key)})
     for key in sorted(expected - observed):
         issues.append({"code": "required_dataset_missing", "detail": repr(key)})
     return issues
