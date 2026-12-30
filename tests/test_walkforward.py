@@ -37,11 +37,26 @@ def test_walk_forward_windows_are_half_open_and_advance_monthly():
 @pytest.mark.parametrize("start,end", [
     (datetime(2026, 1, 2, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC)),
     (datetime(2026, 1, 1), datetime(2027, 1, 1)),
-    (datetime(2026, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=timezone.utc).replace(hour=1)),
+    (datetime(2026, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC).replace(hour=1)),
 ])
 def test_rejects_non_month_start_or_naive_bounds(start, end):
     with pytest.raises(ValueError):
         build_walk_forward_windows(start, end)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"development_months": 0},
+    {"validation_months": -1},
+    {"test_months": 1.5},
+    {"step_months": True},
+])
+def test_rejects_non_positive_or_non_integer_window_lengths(kwargs):
+    with pytest.raises(ValueError):
+        build_walk_forward_windows(
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2027, 1, 1, tzinfo=UTC),
+            **kwargs,
+        )
 
 
 def test_rejects_invalid_window_lengths():
@@ -51,3 +66,8 @@ def test_rejects_invalid_window_lengths():
             datetime(2027, 1, 1, tzinfo=UTC),
             step_months=0,
         )
+
+
+def test_rejects_non_datetime_bounds():
+    with pytest.raises(ValueError):
+        build_walk_forward_windows("2026-01-01", datetime(2027, 1, 1, tzinfo=UTC))
