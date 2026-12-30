@@ -5,6 +5,7 @@ from atl_replay.engine import Candle
 from atl_replay.ledger import canonical_event_json
 from atl_replay.manifest import build_manifest
 from atl_replay.replay import build_symbol_event_ledger, run_cohort_replay
+from atl_replay.quality import QualityGateResult
 
 
 H1 = 3_600_000
@@ -88,6 +89,45 @@ class ReplayOrchestrationTests(unittest.TestCase):
         for event in result.events:
             canonical_event_json(event)
         self.assertTrue(result.ledger_sha256)
+
+    def test_quality_gate_blocks_missing_evidence_before_cooldown_and_trade(self):
+        one_h, four_h = history()
+        signals = [
+            make_signal(one_h, four_h, 199, 49),
+            make_signal(one_h, four_h, 203, 50),
+        ]
+        quality = {
+            ("TESTUSDT", signals[0].signal_time_ms): QualityGateResult(
+                "TESTUSDT", "PASS", (), signals[0].signal_time_ms, ("snapshot:1",)
+            ),
+            ("TESTUSDT", signals[1].signal_time_ms): QualityGateResult(
+                "TESTUSDT", "NOT_EVALUABLE", ("spread_missing",), None, ()
+            ),
+        }
+        result = build_symbol_event_ledger(
+            symbol="TESTUSDT",
+            signals=signals,
+            one_h=one_h,
+            four_h=four_h,
+            btc_one_h=one_h,
+            btc_four_h=four_h,
+            eth_one_h=one_h,
+            eth_four_h=four_h,
+            coin_btc_ratio_4h=None,
+            oos_start_ms=0,
+            oos_end_ms=300*H1,
+            horizon_hours=24,
+            slippage_bps_per_side=10,
+            dataset_hash="test-dataset-hash",
+            quality_results_by_signal=quality,
+        )
+        self.assertEqual([event.status for event in result.events], ["CLOSED", "REJECTED"])
+        self.assertEqual(result.events[1].rejection_reason, "MARKET_QUALITY_NOT_EVALUABLE")
+        self.assertEqual(
+            result.events[1].signal_context["market_quality_gate"]["reasons"],
+            ["spread_missing"],
+        )
+        self.assertEqual(result.cooldown_rejected_count, 0)
 
     def test_oos_end_is_exclusive_at_completed_signal_close(self):
         one_h, four_h = history()
