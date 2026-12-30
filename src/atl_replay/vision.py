@@ -156,6 +156,16 @@ def fetch_vision_history(
     """Load monthly archives and daily partial-month archives for [start,end)."""
     if not symbol or interval not in INTERVAL_MS or end_ms <= start_ms:
         raise ValueError("invalid symbol, interval or requested time range")
+    try:
+        retrieved_at = datetime.fromisoformat(
+            retrieved_at_utc.replace("Z", "+00:00")
+        )
+    except (AttributeError, ValueError) as exc:
+        raise ValueError("retrieved_at_utc must be an ISO-8601 timestamp with a UTC offset") from exc
+    if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must include an explicit UTC offset")
+    retrieval_time_ms = int(retrieved_at.astimezone(timezone.utc).timestamp() * 1000)
+
     start_dt = datetime.fromtimestamp(start_ms / 1000, timezone.utc)
     end_dt = datetime.fromtimestamp((end_ms - 1) / 1000, timezone.utc)
     current_month = _month_start(start_dt.date())
@@ -175,10 +185,6 @@ def fetch_vision_history(
         # Prefer a completed monthly archive whenever the calendar month has
         # ended by retrieval time, even when the replay cutoff is mid-month.
         # This keeps partial-month historical cutoffs compact after month-end.
-        retrieved_at = datetime.fromisoformat(
-            retrieved_at_utc.replace("Z", "+00:00")
-        ).astimezone(timezone.utc)
-        retrieval_time_ms = int(retrieved_at.timestamp() * 1000)
         use_monthly = month_end_ms <= retrieval_time_ms
         monthly_result = fetch_vision_archive(monthly_url, archive_fetcher=archive_fetcher) if use_monthly else None
 
