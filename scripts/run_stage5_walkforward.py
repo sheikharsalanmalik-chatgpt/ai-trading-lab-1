@@ -20,6 +20,7 @@ from atl_replay.execution import FAMILIES
 from atl_replay.ingestion import FROZEN_COHORT
 from atl_replay.vision import ingest_vision_cohort
 from atl_replay.walkforward import build_walk_forward_windows, run_walk_forward_cohort
+from atl_replay.portfolio_report import add_portfolio_arguments, portfolio_policy_from_args, build_portfolio_report
 
 
 UTC = timezone.utc
@@ -124,7 +125,12 @@ def main() -> int:
     parser.add_argument("--symbols", default=",".join(FROZEN_COHORT))
     parser.add_argument("--output-dir", default="stage5-walkforward-output")
     parser.add_argument("--request-spacing-seconds", type=float, default=0.2)
+    add_portfolio_arguments(parser)
     args = parser.parse_args()
+    try:
+        portfolio_policy = portfolio_policy_from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     try:
         window_start = parse_utc(args.window_start, "window-start")
@@ -241,6 +247,22 @@ def main() -> int:
         "combined_ledger_sha256": combined_hash,
         "events": event_rows,
     })
+
+    if portfolio_policy is not None:
+        portfolio_payload = {
+            "replay_version": "0.2",
+            "window_count": len(result.windows),
+            "event_count": len(event_rows),
+            "combined_ledger_sha256": combined_hash,
+            "events": event_rows,
+        }
+        portfolio_report = build_portfolio_report(portfolio_payload, portfolio_policy)
+        write_json(output_dir / "stage5_walkforward_portfolio_report.json", portfolio_report)
+    else:
+        write_json(output_dir / "stage5_walkforward_portfolio_report_status.json", {
+            "status": "NOT_RUN_POLICY_REQUIRED",
+            "message": "Supply all --portfolio-* risk-policy inputs to run the portfolio simulator.",
+        })
 
     errors = []
     for window_result in result.windows:
