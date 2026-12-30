@@ -146,13 +146,31 @@ def main() -> int:
         print("Required final-day Binance Vision archives are not all available; replay safely deferred.", file=sys.stderr)
         return 2
 
-    ingestion = ingest_vision_cohort(
-        ms(HISTORY_START),
-        ms(HISTORY_END),
-        now.isoformat(),
-        symbols=FROZEN_COHORT,
-        request_spacing_seconds=args.request_spacing_seconds,
-    )
+    try:
+        ingestion = ingest_vision_cohort(
+            ms(HISTORY_START),
+            ms(HISTORY_END),
+            now.isoformat(),
+            symbols=FROZEN_COHORT,
+            request_spacing_seconds=args.request_spacing_seconds,
+        )
+    except Exception as exc:
+        write_json(output_dir / "stage5_ingestion_report.json", {
+            "status": "FAILED_INGESTION_EXCEPTION",
+            "checked_at_utc": now.isoformat(),
+            "history_start_utc": HISTORY_START.isoformat(),
+            "history_end_requested_utc": HISTORY_END.isoformat(),
+            "symbols_expected": list(FROZEN_COHORT),
+            "datasets_expected": len(FROZEN_COHORT) * 2,
+            "error_type": type(exc).__name__,
+            "error_message": str(exc),
+            "message": "Historical ingestion raised an unexpected exception. Replay was not started; inspect the failure and retry safely.",
+        })
+        print(
+            f"Historical ingestion raised {type(exc).__name__}; replay safely blocked.",
+            file=sys.stderr,
+        )
+        return 3
 
     manifests = []
     for (symbol, interval), (candles, manifest) in sorted(ingestion.datasets.items()):
