@@ -8,7 +8,7 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 - Deterministic indicators, candle validation, family signal generation and family-aware execution primitives: implemented.
 - Binance Vision monthly/daily archive ingestion with SHA-256 verification and provenance manifests: implemented; full live cohort ingestion has not yet been run.
 - Event-level ledger, symbol replay and cohort orchestration across configured horizons/cost scenarios: implemented; full 27-symbol execution has not yet been run.
-- Manual OOS replay runner and GitHub Actions workflow: committed on the draft PR branch. The fixed date gate has been replaced with a live check of all 54 final-day checksum sidecars; the runner proceeds as soon as they are published. For elapsed months it prefers a completed monthly archive for efficiency, falling back to daily files if the monthly archive is not yet published. It fetches the 27-symbol cohort and writes compact manifests, event ledgers and grouped summaries as a 14-day workflow artifact.
+- Manual OOS replay runner and GitHub Actions workflow: committed on the draft PR branch. The fixed date gate has been replaced with a live check of all 54 final-day checksum sidecars; the runner proceeds as soon as they are published. For elapsed months it prefers a completed monthly archive for efficiency, falling back to daily files if the monthly archive is not yet published. The hosted workflow now requires an explicit `cloud_processing_authorized=true` dispatch input and no longer uploads replay reports or event ledgers as retained workflow artifacts. The runner writes compact outputs only to its execution directory.
 - GitHub Actions: latest verified hosted run passed **62 tests** (run 52761497511, 30 Dec 2026). This includes monthly-archive preference, walk-forward planner input validation and archive retrieval timestamp validation. CI also smoke-checks the OOS runner CLI.
 - Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 
@@ -30,12 +30,13 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 
 1. Retrieve and validate complete 1h/4h Binance Vision history for all 27 symbols, including sufficient indicator pre-roll and post-window exit candles. Preserve every manifest and coverage issue.
 2. Execute all ten family/horizon variants over the frozen OOS signal window. The last eligible synchronized signal close is 2026-12-17 08:00 UTC; its 14-day deadline is 2026-12-31 08:00 UTC. The execution rule requires the first completed 1h candle at/after that deadline, which closes at 09:00 UTC. The 4h series stops at its last completed 08:00 UTC boundary. Affected events remain pending until the required exit candle and archive are available.
-3. Produce full event-level outputs and 30/40/60 bps cost sensitivity, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event-cluster analysis.
-4. Reconcile event-level differences against immutable frozen aggregate records. Do not force-match or overwrite historical records.
-5. Expand the history to the approved 12-month walk-forward span and execute the new rolling chronological windows (6-month development / 1-month validation / 1-month test, advancing monthly). Cohort history limitations must be surfaced, not concealed.
-6. Obtain a defensible historical point-in-time universe and delisted-asset treatment. The fixed 27-symbol cohort alone does not correct survivorship bias.
-7. Validate portfolio drawdown only under the approved simulation-only risk policy and a correctly evidenced equity base and allocation model. The $500 accounting record is not automatically the policy equity base.
-8. Validate external point-in-time quality gates (turnover, spread/depth, token identity, supply/unlock checks). OHLCV alone cannot certify these conditions.
+3. Confirm that the chosen processing environment satisfies the applicable Binance Vision processor conditions before any archive download. The hosted workflow is fail-closed unless its explicit cloud-processing authorization input is true; that input is an operator acknowledgement, not a legal determination. The workflow no longer retains replay artifacts.
+4. Produce full event-level outputs and 30/40/60 bps cost sensitivity, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event-cluster analysis.
+5. Reconcile event-level differences against immutable frozen aggregate records. Do not force-match or overwrite historical records.
+6. Expand the history to the approved 12-month walk-forward span and execute the new rolling chronological windows (6-month development / 1-month validation / 1-month test, advancing monthly). Cohort history limitations must be surfaced, not concealed.
+7. Obtain a defensible historical point-in-time universe and delisted-asset treatment. The fixed 27-symbol cohort alone does not correct survivorship bias.
+8. Validate portfolio drawdown only under the approved simulation-only risk policy and a correctly evidenced equity base and allocation model. The $500 accounting record is not automatically the policy equity base.
+9. Validate external point-in-time quality gates (turnover, spread/depth, token identity, supply/unlock checks). OHLCV alone cannot certify these conditions.
 
 ## Frozen validation gates
 
