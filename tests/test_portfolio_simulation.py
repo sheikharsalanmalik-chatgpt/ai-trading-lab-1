@@ -139,3 +139,24 @@ def test_aggregate_gross_exposure_cap_prevents_multiple_full_equity_positions():
 def test_spot_trade_cannot_lose_more_than_its_entire_notional():
     with pytest.raises(ValueError, match="below -100%"):
         simulate_portfolio([event("AAA", 1, 2, -1.01)], policy())
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("starting_equity", True),
+        ("risk_per_trade_pct", True),
+        ("max_total_open_risk_pct", True),
+        ("max_position_notional_pct", True),
+    ],
+)
+def test_boolean_portfolio_policy_numbers_are_rejected(field, value):
+    with pytest.raises(ValueError, match="finite numbers"):
+        policy(**{field: value})
+
+
+def test_boolean_trade_numeric_field_is_rejected():
+    row = event("AAA", 1, 2, 0.1)
+    row = ReplayEvent(**{**row.__dict__, "raw_entry": True})
+    with pytest.raises(ValueError, match="invalid numeric"):
+        simulate_portfolio([row], policy())
