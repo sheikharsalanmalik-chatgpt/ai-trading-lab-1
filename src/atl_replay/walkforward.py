@@ -29,19 +29,33 @@ class WalkForwardWindow:
 @dataclass(frozen=True)
 class WalkForwardWindowReplay:
     window: WalkForwardWindow
-    replay: CohortReplayResult
+    development_replay: CohortReplayResult
+    validation_replay: CohortReplayResult
+    test_replay: CohortReplayResult
+
+    @property
+    def periods(self) -> tuple[tuple[str, CohortReplayResult], ...]:
+        return (
+            ("development", self.development_replay),
+            ("validation", self.validation_replay),
+            ("test", self.test_replay),
+        )
 
     @property
     def maturity_pending_events(self) -> int:
         return sum(
             event.status == "MATURITY_PENDING"
-            for run in self.replay.runs
+            for _, replay in self.periods
+            for run in replay.runs
             for event in run.events
         )
 
     @property
     def complete(self) -> bool:
-        return self.replay.complete and self.maturity_pending_events == 0
+        return (
+            all(replay.complete for _, replay in self.periods)
+            and self.maturity_pending_events == 0
+        )
 
 
 @dataclass(frozen=True)
@@ -54,15 +68,19 @@ class WalkForwardCohortResult:
 
     @property
     def total_events(self) -> int:
-        return sum(window.replay.total_events for window in self.windows)
+        return sum(
+            replay.total_events
+            for window in self.windows
+            for _, replay in window.periods
+        )
 
     @property
     def error_count(self) -> int:
         return sum(
-            len(window.replay.errors) + window.replay.benchmark_issue_count
+            len(replay.errors) + replay.benchmark_issue_count
             for window in self.windows
+            for _, replay in window.periods
         )
-
 
 def _add_months(value: datetime, months: int) -> datetime:
     absolute = value.year * 12 + (value.month - 1) + months
@@ -171,24 +189,37 @@ def run_walk_forward_cohort(
     slippage_scenarios: Sequence[int] = (5, 10, 20),
     fee_bps_per_side: int = 10,
 ) -> WalkForwardCohortResult:
-    """Replay frozen rules independently in each rolling test window.
+    """Replay frozen rules independently in development, validation and test periods.
 
-    Development and validation ranges are retained as chronology metadata only.
-    No parameter search, fitting, rule changes, or selection occurs here.
+    Period results remain separate. No parameter search, fitting, rule changes,
+    or selection occurs here; the test period remains the holdout result.
     """
     validated = _validate_windows(windows)
     results = []
     for window in validated:
         start_ms = int(_parse_utc_boundary(window.test_start_utc, "test_start_utc").timestamp() * 1000)
         end_ms = int(_parse_utc_boundary(window.test_end_utc_exclusive, "test_end_utc_exclusive").timestamp() * 1000)
-        replay = run_cohort_replay(
-            cohort_data,
-            oos_start_ms=start_ms,
-            oos_end_ms=end_ms,
-            horizons=horizons,
-            slippage_scenarios=slippage_scenarios,
-            fee_bps_per_side=fee_bps_per_side,
-            symbols=symbols,
-        )
-        results.append(WalkForwardWindowReplay(window=window, replay=replay))
+        period_results = {}
+        for period_name, period_start, period_end in (
+            ("development", window.development_start_utc, window.development_end_utc_exclusive),
+            ("validation", window.validation_start_utc, window.validation_end_utc_exclusive),
+            ("test", window.test_start_utc, window.test_end_utc_exclusive),
+        ):
+            period_start_ms = int(_parse_utc_boundary(period_start, f"{period_name}_start").timestamp() * 1000)
+            period_end_ms = int(_parse_utc_boundary(period_end, f"{period_name}_end").timestamp() * 1000)
+            period_results[period_name] = run_cohort_replay(
+                cohort_data,
+                oos_start_ms=period_start_ms,
+                oos_end_ms=period_end_ms,
+                horizons=horizons,
+                slippage_scenarios=slippage_scenarios,
+                fee_bps_per_side=fee_bps_per_side,
+                symbols=symbols,
+            )
+        results.append(WalkForwardWindowReplay(
+            window=window,
+            development_replay=period_results["development"],
+            validation_replay=period_results["validation"],
+            test_replay=period_results["test"],
+        ))
     return WalkForwardCohortResult(windows=tuple(results))
