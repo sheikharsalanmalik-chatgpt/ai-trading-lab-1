@@ -3,6 +3,8 @@ from dataclasses import asdict
 from atl_replay.ledger import ReplayEvent
 from atl_replay.portfolio import PortfolioRiskPolicy
 from scripts.run_stage5_portfolio import build_report
+from atl_replay.portfolio_report import portfolio_policy_from_args
+from argparse import Namespace
 
 
 def make_event(symbol="AAA", status="CLOSED", family="Trend Continuation", slip=5):
@@ -65,3 +67,24 @@ def test_empty_ledger_is_not_reported_as_complete():
     report = build_report({"events": []}, policy())
     assert report["variant_count"] == 0
     assert not report["complete"]
+
+
+def test_portfolio_policy_is_not_inferred_when_inputs_absent():
+    args = Namespace(
+        portfolio_starting_equity=None,
+        portfolio_risk_per_trade_pct=None,
+        portfolio_max_total_open_risk_pct=None,
+        portfolio_max_positions=None,
+    )
+    assert portfolio_policy_from_args(args) is None
+
+
+def test_partial_portfolio_policy_inputs_fail_closed():
+    args = Namespace(
+        portfolio_starting_equity=500,
+        portfolio_risk_per_trade_pct=None,
+        portfolio_max_total_open_risk_pct=6,
+        portfolio_max_positions=2,
+    )
+    with pytest.raises(ValueError, match="requires all four"):
+        portfolio_policy_from_args(args)
