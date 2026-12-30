@@ -216,3 +216,33 @@ def test_quality_evidence_loader_rejects_duplicate_symbol_timestamp():
 def test_quality_evidence_loader_requires_evidence_array():
     with pytest.raises(ValueError, match="evidence array"):
         load_quality_evidence({"rows": []})
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("spread_bps", "wide"),
+        ("quote_turnover_usd_24h", "unknown"),
+        ("circulating_supply", "unknown"),
+        ("snapshot_as_of_ms", "yesterday"),
+        ("available_at_ms", "published-later"),
+        ("source_ids", "not-a-list"),
+    ],
+)
+def test_malformed_evidence_types_block_without_crashing(field, value):
+    result = evaluate_market_quality(evidence(**{field: value}), policy())
+    assert result.status == "NOT_EVALUABLE"
+    assert result.source_ids == () if field == "source_ids" else True
+
+
+def test_quality_policy_requirement_flags_must_be_boolean():
+    with pytest.raises(ValueError, match="requirement flags must be booleans"):
+        MarketQualityPolicy(
+            min_quote_turnover_usd_24h=1_000_000,
+            max_spread_bps=30,
+            min_bid_depth_usd=25_000,
+            min_ask_depth_usd=25_000,
+            max_snapshot_age_seconds=300,
+            max_next_30d_unlock_pct_circulating=2.0,
+            require_verified_token_identity="yes",
+        )
