@@ -15,7 +15,8 @@ def _inputs(tmp_path):
                 "gap_count": 0, "leading_missing_candles": 0, "trailing_missing_candles": 0,
                 "requested_start_time_ms": 1790000000000, "requested_end_time_ms": 1800000000000,
             })
-    ingestion = {"status": "COMPLETE", "manifests": manifests}
+    ingestion = {"status": "COMPLETE", "symbols_expected": list(FROZEN_COHORT),
+                 "datasets_expected": len(FROZEN_COHORT) * len(INTERVAL_MS), "manifests": manifests}
     decisions = [
         {"symbol": symbol, "field": field, "status": "COVERED",
          "provider": "ExampleProvider", "source_ids": ["record:" + symbol + ":" + field]}
@@ -82,3 +83,24 @@ def test_duplicate_evidence_decision_blocks_readiness(tmp_path):
     report = build_readiness_report(ip, ep)
     assert report["status"] == "BLOCKED"
     assert any(x["code"] == "duplicate_evidence_key" for x in report["issues"])
+
+
+
+def test_boolean_gap_count_is_rejected(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["manifests"][0]["gap_count"] = False
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "candle_gaps_or_boundary_missing" for x in report["issues"])
+
+
+def test_wrong_ingestion_cohort_blocks_readiness(tmp_path):
+    ip, ep = _inputs(tmp_path)
+    ingestion = json.loads(ip.read_text())
+    ingestion["symbols_expected"] = ["BTCUSDT"]
+    ip.write_text(json.dumps(ingestion))
+    report = build_readiness_report(ip, ep)
+    assert report["status"] == "BLOCKED"
+    assert any(x["code"] == "ingestion_symbol_scope_mismatch" for x in report["issues"])
