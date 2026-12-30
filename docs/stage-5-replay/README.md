@@ -2,14 +2,14 @@
 
 Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29 Dec 2026** and the immutable **Five Crypto Strategy Families — Executable Rules v1.0**.
 
-## Current status — 30 Dec 2026
+## Current status — 31 Dec 2026
 
 - Contract: approved.
 - Deterministic indicators, candle validation, family signal generation and family-aware execution primitives: implemented.
 - Binance Vision monthly/daily archive ingestion with SHA-256 verification and provenance manifests: implemented; full live cohort ingestion has not yet been run.
 - Event-level ledger, symbol replay and cohort orchestration across configured horizons/cost scenarios: implemented; full 27-symbol execution has not yet been run.
 - Manual OOS replay runner and GitHub Actions workflow: committed on the draft PR branch. The fixed date gate has been replaced with a live check of all 54 final-day checksum sidecars; the runner proceeds as soon as they are published. For elapsed months it prefers a completed monthly archive for efficiency, falling back to daily files if the monthly archive is not yet published. The hosted workflow now requires an explicit `cloud_processing_authorized=true` dispatch input and no longer uploads replay reports or event ledgers as retained workflow artifacts. The runner writes compact outputs only to its execution directory.
-- GitHub Actions: latest verified hosted run passed **62 tests** (run 52761497511, 30 Dec 2026). This includes monthly-archive preference, walk-forward planner input validation and archive retrieval timestamp validation. CI also smoke-checks the OOS runner CLI.
+- GitHub Actions: latest verified hosted run passed **63 tests** (run 52820802262, 31 Dec 2026). This includes monthly-archive preference, walk-forward planner input validation and archive retrieval timestamp validation. CI also smoke-checks the OOS runner CLI.
 - Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 
 ## Verified implementation details
@@ -24,7 +24,7 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 - Symbol and cohort replay functions preserve accepted, rejected, closed and maturity-pending events, with event-level canonical serialization and ledger hashes. Closed events now retain realized R multiples. The cohort runner can execute each of five families at 24h and 14d horizons across 5/10/20 bps per-side slippage scenarios with 10 bps per-side fees.
 - A deterministic rolling walk-forward calendar planner now constructs half-open UTC windows for the approved 6-month development / 1-month validation / 1-month test schedule, advancing monthly. It is a window planner only; no fitting, tuning or window execution is performed by this helper.
 - The OOS runner emits all 30 family/horizon/cost summary rows, including zero-event variants, plus symbol contributions, BTC/volatility regime breakdowns, event-matched benchmarks and same-day cross-symbol cluster counts. It explicitly does not invent a portfolio equity curve or drawdown.
-- The completed 62-test CI run validates components, synthetic orchestration fixtures, OOS summary logic, walk-forward input validation and archive timestamp handling; CI also smoke-checks the runner CLI. These tests are not evidence of a successful live historical archive ingestion or full-cohort replay.
+- The completed 63-test CI run validates components, synthetic orchestration fixtures, OOS summary logic, walk-forward input validation and archive timestamp handling; CI also smoke-checks the runner CLI. These tests are not evidence of a successful live historical archive ingestion or full-cohort replay.
 
 ## Remaining blockers
 
