@@ -32,6 +32,8 @@ class ExternalIdentifier:
     valid_to_utc: str | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.verification_status, IdentityConfidence):
+            raise ValueError("verification_status must be an IdentityConfidence")
         for name in ("namespace", "value", "source_id"):
             if not getattr(self, name):
                 raise ValueError(f"{name} is required")
@@ -52,6 +54,8 @@ class CanonicalEntity:
     identity_version: str = "0.1.0"
 
     def __post_init__(self) -> None:
+        if not isinstance(self.entity_type, EntityType) or not isinstance(self.confidence, IdentityConfidence):
+            raise ValueError("entity_type and confidence must use their declared enums")
         for name in ("entity_id", "canonical_name", "identity_version"):
             if not getattr(self, name):
                 raise ValueError(f"{name} is required")
