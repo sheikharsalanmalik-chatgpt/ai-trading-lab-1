@@ -23,9 +23,15 @@ class AdapterRegistration:
         if self.enabled and not self.permitted_record_types: raise ValueError("enabled adapter needs explicit allowlist")
 
 class AdapterGateway:
-    def __init__(self): self._registrations={}
-    def register(self,registration:AdapterRegistration)->None:
+    def __init__(self,approval_store=None):
+        self._registrations={}; self._approval_store=approval_store
+    def register(self,registration:AdapterRegistration,*,now_utc:str)->None:
         if registration.engine_id in self._registrations: raise ValueError("adapter already registered")
+        if registration.enabled:
+            if self._approval_store is None: raise PermissionError("durable approval store required to enable adapter")
+            scope=f"{registration.adapter_version}|{','.join(sorted(registration.permitted_record_types))}"
+            if not self._approval_store.permits(subject_id=registration.engine_id,action="enable_adapter",scope=scope,now_utc=now_utc):
+                raise PermissionError("adapter enablement approval missing, expired, or revoked")
         self._registrations[registration.engine_id]=registration
     def accept(self,envelope:HandoffEnvelope)->HandoffEnvelope:
         item=self._registrations.get(envelope.source_engine)
