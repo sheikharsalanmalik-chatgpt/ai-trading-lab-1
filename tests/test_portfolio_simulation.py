@@ -29,7 +29,7 @@ def event(symbol, entry, exit_, ret, *, stop=90.0, price=100.0, status="CLOSED")
         btc_benchmark_return=None,
         eth_benchmark_return=None,
         dataset_hash="sha256:test",
-        r_multiple=ret / ((price - stop) / price) if status == "CLOSED" else None,
+        r_multiple=ret / ((price - stop) / price) if status == "CLOSED" and price > stop else None,
     )
 
 
