@@ -8,6 +8,11 @@ on:
   pull_request:
     branches:
       - main
+      - "stage-5/**"
+
+concurrency:
+  group: stage5-tests-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   unit-tests:
