@@ -1,3 +1,4 @@
+import pytest
 from dataclasses import asdict
 
 from atl_replay.ledger import ReplayEvent
