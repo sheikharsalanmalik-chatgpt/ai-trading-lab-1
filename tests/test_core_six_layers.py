@@ -50,7 +50,7 @@ def test_registry_source_versioning_and_immutable_evidence():
     digest=store.add_evidence(evidence(),intended_use="research")
     assert digest.startswith("sha256:")
     assert store.get_evidence("ev-1")["content_hash"]==digest
-    with pytest.raises(ValueError,match="content hash mismatch"): store.add_evidence(evidence(evidence_id="ev-2"),expected_content_hash="sha256:wrong")
+    with pytest.raises(ValueError,match="content hash mismatch"): store.add_evidence(evidence(evidence_id="ev-2"),intended_use="research",expected_content_hash="sha256:wrong")
     with pytest.raises(Exception): store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
 
 def test_approval_is_scoped_expiring_and_append_only():
