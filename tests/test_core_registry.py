@@ -38,3 +38,7 @@ def test_paid_source_requires_separate_cost_approval():
     assert not record.permits(data_class="ohlcv", intended_use="research")
     approved = source(cost_status=CostStatus.PAID, cost_approved=True)
     assert approved.permits(data_class="ohlcv", intended_use="research")
+
+def test_registry_rejects_untyped_enum_values():
+    with pytest.raises(ValueError, match="source_type"):
+        source(source_type="EXCHANGE")
