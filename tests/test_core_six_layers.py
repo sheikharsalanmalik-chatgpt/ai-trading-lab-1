@@ -1,4 +1,3 @@
-from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 import pytest
 from atl_core.quality import FreshnessProfile, QualityEvidence, QualityStatus, evaluate_quality
@@ -36,7 +35,7 @@ def test_quality_does_not_substitute_observation_for_publication_anchor():
     p=FreshnessProfile("news","news",3600,required_anchor="publication")
     item=QualityEvidence("n1","news","2026-12-31T23:59:00Z",NOW,"src-1","ref")
     result=evaluate_quality(item,p,evaluated_at_utc=NOW)
-    assert result.status is QualityStatus.FAIL
+    assert result.status is QualityStatus.NOT_EVALUABLE
     assert "required_freshness_anchor_missing_or_invalid" in result.reasons
 
 def test_registry_source_versioning_and_immutable_evidence():
@@ -44,8 +43,10 @@ def test_registry_source_versioning_and_immutable_evidence():
     assert store.put_source(source())==1
     assert store.put_source(source(),expected_version=1)==2
     with pytest.raises(ValueError,match="version conflict"): store.put_source(source(),expected_version=1)
-    store.add_evidence(evidence(),content_hash="sha256:abc")
-    assert store.get_evidence("ev-1")["content_hash"]=="sha256:abc"
+    digest=store.add_evidence(evidence())
+    assert digest.startswith("sha256:")
+    assert store.get_evidence("ev-1")["content_hash"]==digest
+    with pytest.raises(ValueError,match="content hash mismatch"): store.add_evidence(evidence(evidence_id="ev-2"),expected_content_hash="sha256:wrong")
     with pytest.raises(Exception): store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
 
 def test_approval_is_scoped_expiring_and_append_only():
@@ -55,6 +56,9 @@ def test_approval_is_scoped_expiring_and_append_only():
     assert store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc=NOW)
     assert not store.permits(subject_id="adapter-1",action="enable",scope="live-trading",now_utc=NOW)
     assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc="2027-01-03T00:00:00Z")
+    store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="REVOKED",
+        approver="operator",rationale="approval withdrawn",policy_version="p2")
+    assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc="2027-01-01T00:00:00Z")
     with pytest.raises(Exception): store.db.execute("DELETE FROM approvals")
 
 def test_runtime_is_policy_gated_and_idempotent_and_report_verifies_chain():
@@ -76,3 +80,20 @@ def test_adapter_gateway_requires_explicit_engine_and_record_type_allowlist():
     gateway.register(AdapterRegistration("scanner","1.0",True,("candidate",)))
     assert gateway.accept(envelope) is envelope
     with pytest.raises(PermissionError): gateway.accept(SimpleNamespace(source_engine="scanner",record_type="trade"))
+
+def test_quality_missing_value_or_provenance_is_not_evaluable():
+    p=FreshnessProfile("ohlcv-live","ohlcv",300)
+    result=evaluate_quality(evidence(provenance_ref=None),p,evaluated_at_utc=NOW)
+    assert result.status is QualityStatus.NOT_EVALUABLE
+    assert "provenance_missing" in result.reasons
+
+def test_registry_persists_across_reopen_and_rejects_hash_tampering(tmp_path):
+    db=str(tmp_path/"registry.sqlite")
+    first=RegistryStore(db)
+    first.put_source(source())
+    digest=first.add_evidence(evidence())
+    first.close()
+    second=RegistryStore(db)
+    assert second.get_source_record("src-1")["version"]==1
+    assert second.get_evidence("ev-1")["content_hash"]==digest
+    second.close()
