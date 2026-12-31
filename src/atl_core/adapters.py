@@ -34,6 +34,7 @@ class AdapterGateway:
                 raise PermissionError("adapter enablement approval missing, expired, or revoked")
         self._registrations[registration.engine_id]=registration
     def accept(self,envelope:HandoffEnvelope)->HandoffEnvelope:
+        if not isinstance(envelope,HandoffEnvelope): raise TypeError("gateway accepts only validated HandoffEnvelope records")
         item=self._registrations.get(envelope.source_engine)
         if item is None or not item.enabled: raise PermissionError("adapter not enabled")
         if envelope.record_type not in item.permitted_record_types: raise PermissionError("record type not allowlisted")
