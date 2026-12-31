@@ -32,3 +32,9 @@ def test_unreviewed_or_suspended_source_never_passes_use_gate():
 def test_invalid_source_url_is_rejected():
     with pytest.raises(ValueError, match="HTTP"):
         source(canonical_url="file:///tmp/data")
+
+def test_paid_source_requires_separate_cost_approval():
+    record = source(cost_status=CostStatus.PAID)
+    assert not record.permits(data_class="ohlcv", intended_use="research")
+    approved = source(cost_status=CostStatus.PAID, cost_approved=True)
+    assert approved.permits(data_class="ohlcv", intended_use="research")
