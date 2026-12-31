@@ -27,3 +27,7 @@ def test_external_identifier_requires_namespace_and_source():
 def test_instrument_requires_venue_and_native_identity():
     with pytest.raises(ValueError):
         InstrumentIdentity("i-1", "", "SPOT", "BTCUSDT", "btc", "usdt", "SPOT_PAIR")
+
+def test_identity_rejects_untyped_confidence_values():
+    with pytest.raises(ValueError, match="entity_type and confidence"):
+        CanonicalEntity("asset-1", "ASSET", "Example", "CONFIRMED")
