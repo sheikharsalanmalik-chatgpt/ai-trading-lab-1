@@ -6,9 +6,10 @@ from atl_core.persistence import RegistryStore
 from atl_core.governance import ApprovalStore
 from atl_core.workflow import WorkflowLedger
 from atl_core.policy import AuthorizationPolicy, ActionClass
-from atl_core.runtime import ControlledRuntime, TaskState
+from atl_core.runtime import ControlledRuntime, TaskState, WorkerRegistry, WorkerRegistration
 from atl_core.observability import build_run_report
-from atl_core.adapters import AdapterGateway, AdapterRegistration
+from atl_core.adapters import AdapterGateway, AdapterRegistration, ReplayV02Adapter
+from atl_replay.ledger import ReplayEvent
 
 NOW="2027-01-01T00:00:00Z"
 def evidence(**kw):
@@ -97,3 +98,49 @@ def test_registry_persists_across_reopen_and_rejects_hash_tampering(tmp_path):
     assert second.get_source_record("src-1")["version"]==1
     assert second.get_evidence("ev-1")["content_hash"]==digest
     second.close()
+
+def test_runtime_executes_only_registered_local_research_workers_and_is_idempotent():
+    ledger=WorkflowLedger()
+    run=ledger.create_run("test")
+    calls=[]
+    workers=WorkerRegistry()
+    workers.register(WorkerRegistration("research","summarize",ActionClass.RESEARCH,
+        lambda payload,key: (calls.append(key) or {"summary":payload["text"].upper()})))
+    runtime=ControlledRuntime(ledger,AuthorizationPolicy(),workers)
+    task=runtime.submit(run_id=run.run_id,engine_id="research",operation="summarize",idempotency_key="task-1")
+    assert runtime.execute(task,{"text":"signal"})=={"summary":"SIGNAL"}
+    assert runtime.execute(task,{"text":"ignored"})=={"summary":"SIGNAL"}
+    assert calls==["task-1"]
+    with pytest.raises(PermissionError):
+        workers.register(WorkerRegistration("broker","place-order",ActionClass.EXECUTION,lambda p,k:{}))
+
+def test_runtime_withholds_automatic_replay_after_interrupted_worker():
+    ledger=WorkflowLedger()
+    run=ledger.create_run("test")
+    calls=[]
+    workers=WorkerRegistry()
+    workers.register(WorkerRegistration("research","slow",ActionClass.RESEARCH,
+        lambda payload,key: (calls.append(key) or {"ok":True})))
+    runtime=ControlledRuntime(ledger,AuthorizationPolicy(),workers)
+    task=runtime.submit(run_id=run.run_id,engine_id="research",operation="slow",idempotency_key="interrupted")
+    ledger.append_event(run.run_id,"task.started",{"task_id":task.task_id},idempotency_key="interrupted:started")
+    with pytest.raises(RuntimeError,match="operator recovery"): runtime.execute(task,{})
+    assert calls==[]
+
+def test_stage5_replay_v02_exports_to_common_handoff_contract():
+    event=ReplayEvent(replay_version="0.2",family="Trend Reversal",horizon_hours=24,
+        symbol="BTCUSDT",signal_time_ms=1798761600000,entry_time_ms=None,exit_time_ms=None,
+        status="SIGNAL_ONLY",rejection_reason=None,raw_entry=None,raw_exit=None,stop=None,target=None,
+        exit_reason=None,gross_return=None,net_return=None,fee_bps_per_side=10,
+        slippage_bps_per_side=5,btc_regime="Bull",asset_volatility_regime="Normal",
+        btc_benchmark_return=None,eth_benchmark_return=None,dataset_hash="a"*64)
+    adapter=ReplayV02Adapter([event],run_id="run-1",exported_at_utc="2027-01-01T00:00:00Z")
+    records=adapter.export_records()
+    assert len(records)==1
+    record=records[0]
+    assert record.source_engine=="atl_replay" and record.record_type=="replay_event"
+    assert record.instrument_id is None
+    gateway=AdapterGateway()
+    gateway.register(AdapterRegistration("atl_replay","0.1.0",True,("replay_event",)))
+    assert gateway.accept(record)==record
+    assert adapter.export_records(since_utc="2027-01-02T00:00:00Z")==[]
