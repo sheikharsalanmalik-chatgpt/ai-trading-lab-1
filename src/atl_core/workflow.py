@@ -91,6 +91,14 @@ class WorkflowLedger:
         if not idempotency_key: raise ValueError("idempotency_key is required")
         with self._db:
             current = self.get_run(run_id)
+            existing = self._db.execute(
+                "SELECT event_type, payload_json FROM workflow_events WHERE run_id=? AND idempotency_key=?",
+                (run_id, idempotency_key)).fetchone()
+            if existing:
+                expected = json.loads(existing["payload_json"])
+                if existing["event_type"] != "run.transitioned" or expected.get("to") != target.value or expected.get("reason") != reason:
+                    raise IdempotencyConflict("transition idempotency key already exists with different content")
+                return current
             if target not in TRANSITIONS.get(current.status, set()):
                 raise ValueError(f"invalid workflow transition: {current.status.value} -> {target.value}")
             self._append_event(run_id, "run.transitioned",
