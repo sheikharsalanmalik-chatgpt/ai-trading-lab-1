@@ -85,6 +85,8 @@ def load_coverage_manifest(payload: dict) -> tuple[EvidenceCoverage, ...]:
                        row_obj.license_status, row_obj.processing_status)
         if any(not isinstance(x, str) or not x.strip() for x in text_fields):
             raise ValueError(f"coverage row {index} has blank or non-text identifiers/status")
+        if row_obj.field not in REQUIRED_QUALITY_FIELDS:
+            raise ValueError(f"unsupported quality field: {row_obj.field}")
         if row_obj.coverage_end_ms_exclusive <= row_obj.coverage_start_ms or row_obj.resolution_ms <= 0:
             raise ValueError(f"coverage row {index} has invalid range or resolution")
         if row_obj.max_availability_lag_ms is not None:
