@@ -1,0 +1,78 @@
+from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
+import pytest
+from atl_core.quality import FreshnessProfile, QualityEvidence, QualityStatus, evaluate_quality
+from atl_core.registry import AccessMode, CostStatus, PermissionStatus, SourceLifecycle, SourceRecord, SourceType
+from atl_core.persistence import RegistryStore
+from atl_core.governance import ApprovalStore
+from atl_core.workflow import WorkflowLedger
+from atl_core.policy import AuthorizationPolicy, ActionClass
+from atl_core.runtime import ControlledRuntime, TaskState
+from atl_core.observability import build_run_report
+from atl_core.adapters import AdapterGateway, AdapterRegistration
+
+NOW="2027-01-01T00:00:00Z"
+def evidence(**kw):
+    values=dict(evidence_id="ev-1",data_class="ohlcv",observed_at_utc="2026-12-31T23:59:00Z",
+        retrieved_at_utc="2026-12-31T23:59:30Z",source_id="src-1",provenance_ref="sha256:abc")
+    values.update(kw); return QualityEvidence(**values)
+def source():
+    return SourceRecord(source_id="src-1",source_name="Example",operator="Example",
+        source_type=SourceType.EXCHANGE,canonical_url="https://example.com",
+        coverage=("spot",),data_classes=("ohlcv",),access_mode=AccessMode.PUBLIC,
+        permission_status=PermissionStatus.PERMITTED,cost_status=CostStatus.FREE,
+        lifecycle_status=SourceLifecycle.ACTIVE,permitted_uses=("research",),
+        adapter_id="adapter",adapter_version="1.0")
+
+def test_quality_uses_data_class_specific_anchor_and_detects_stale_future_conflict():
+    p=FreshnessProfile("ohlcv-live","ohlcv",300)
+    assert evaluate_quality(evidence(),p,evaluated_at_utc=NOW).status is QualityStatus.PASS
+    assert "stale" in evaluate_quality(evidence(observed_at_utc="2026-12-30T00:00:00Z"),p,evaluated_at_utc=NOW).reasons
+    assert "anchor_in_future" in evaluate_quality(evidence(observed_at_utc="2027-01-01T01:00:00Z"),p,evaluated_at_utc=NOW).reasons
+    assert "conflicting_evidence" in evaluate_quality(evidence(conflicting=True),p,evaluated_at_utc=NOW).reasons
+    assert evaluate_quality(evidence(quarantined=True),p,evaluated_at_utc=NOW).status is QualityStatus.QUARANTINED
+
+def test_quality_does_not_substitute_observation_for_publication_anchor():
+    p=FreshnessProfile("news","news",3600,required_anchor="publication")
+    item=QualityEvidence("n1","news","2026-12-31T23:59:00Z",NOW,"src-1","ref")
+    result=evaluate_quality(item,p,evaluated_at_utc=NOW)
+    assert result.status is QualityStatus.FAIL
+    assert "required_freshness_anchor_missing_or_invalid" in result.reasons
+
+def test_registry_source_versioning_and_immutable_evidence():
+    store=RegistryStore()
+    assert store.put_source(source())==1
+    assert store.put_source(source(),expected_version=1)==2
+    with pytest.raises(ValueError,match="version conflict"): store.put_source(source(),expected_version=1)
+    store.add_evidence(evidence(),content_hash="sha256:abc")
+    assert store.get_evidence("ev-1")["content_hash"]=="sha256:abc"
+    with pytest.raises(Exception): store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
+
+def test_approval_is_scoped_expiring_and_append_only():
+    store=ApprovalStore()
+    store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="APPROVED",
+        approver="operator",rationale="reviewed",policy_version="p1",expires_at_utc="2027-01-02T00:00:00Z")
+    assert store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc=NOW)
+    assert not store.permits(subject_id="adapter-1",action="enable",scope="live-trading",now_utc=NOW)
+    assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc="2027-01-03T00:00:00Z")
+    with pytest.raises(Exception): store.db.execute("DELETE FROM approvals")
+
+def test_runtime_is_policy_gated_and_idempotent_and_report_verifies_chain():
+    ledger=WorkflowLedger()
+    run=ledger.create_run("test")
+    runtime=ControlledRuntime(ledger,AuthorizationPolicy())
+    a=runtime.submit(run_id=run.run_id,engine_id="demo",operation="analyse",idempotency_key="k1")
+    b=runtime.submit(run_id=run.run_id,engine_id="demo",operation="analyse",idempotency_key="k1")
+    assert a==b and a.state is TaskState.ACCEPTED
+    blocked=runtime.submit(run_id=run.run_id,engine_id="demo",operation="trade",idempotency_key="k2",action=ActionClass.EXECUTION)
+    assert blocked.state is TaskState.BLOCKED
+    report=build_run_report(ledger,run.run_id)
+    assert report.chain_valid and report.event_types["task.submitted"]==2
+
+def test_adapter_gateway_requires_explicit_engine_and_record_type_allowlist():
+    gateway=AdapterGateway()
+    envelope=SimpleNamespace(source_engine="scanner",record_type="candidate")
+    with pytest.raises(PermissionError): gateway.accept(envelope)
+    gateway.register(AdapterRegistration("scanner","1.0",True,("candidate",)))
+    assert gateway.accept(envelope) is envelope
+    with pytest.raises(PermissionError): gateway.accept(SimpleNamespace(source_engine="scanner",record_type="trade"))
