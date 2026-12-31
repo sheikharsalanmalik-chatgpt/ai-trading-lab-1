@@ -76,6 +76,8 @@ def test_runtime_is_policy_gated_and_idempotent_and_report_verifies_chain():
     assert blocked.state is TaskState.BLOCKED
     report=build_run_report(ledger,run.run_id)
     assert report.chain_valid and report.event_types["task.submitted"]==2
+    assert report.task_states=={"ACCEPTED":1,"BLOCKED":1}
+    assert len(report.outstanding_task_ids)==1
 
 def test_adapter_gateway_requires_explicit_engine_and_record_type_allowlist():
     approvals=ApprovalStore()
@@ -158,3 +160,21 @@ def test_stage5_replay_v02_exports_to_common_handoff_contract():
     gateway.register(AdapterRegistration("atl_replay","0.1.0",True,("replay_event",)),now_utc=NOW)
     assert gateway.accept(record)==record
     assert adapter.export_records(since_utc="2027-01-02T00:00:00Z")==[]
+
+def test_registry_refuses_evidence_from_unapproved_or_paid_unapproved_sources():
+    store=RegistryStore()
+    restricted=SourceRecord(source_id="restricted",source_name="Restricted",operator="X",
+        source_type=SourceType.ANALYTICS_PROVIDER,canonical_url="https://example.org",
+        coverage=("spot",),data_classes=("ohlcv",),access_mode=AccessMode.PUBLIC,
+        permission_status=PermissionStatus.NOT_REVIEWED,cost_status=CostStatus.FREE,
+        lifecycle_status=SourceLifecycle.DISCOVERED,permitted_uses=("research",))
+    store.put_source(restricted)
+    with pytest.raises(PermissionError): store.add_evidence(evidence(source_id="restricted"),intended_use="research")
+    paid=SourceRecord(source_id="paid",source_name="Paid",operator="X",
+        source_type=SourceType.ANALYTICS_PROVIDER,canonical_url="https://paid.example.org",
+        coverage=("spot",),data_classes=("ohlcv",),access_mode=AccessMode.PAID,
+        permission_status=PermissionStatus.PERMITTED,cost_status=CostStatus.PAID,
+        lifecycle_status=SourceLifecycle.ACTIVE,permitted_uses=("research",),
+        adapter_id="paid-adapter",adapter_version="1.0",cost_approved=False)
+    store.put_source(paid)
+    with pytest.raises(PermissionError): store.add_evidence(evidence(source_id="paid"),intended_use="research")
