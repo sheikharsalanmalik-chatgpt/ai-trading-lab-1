@@ -1,9 +1,13 @@
-"""SQLite reference stores for source registry and evidence provenance."""
+"""SQLite reference stores for versioned sources and content-addressed evidence provenance."""
 from __future__ import annotations
-import json, sqlite3
+import hashlib, json, sqlite3
 from dataclasses import asdict
 from .registry import SourceRecord
 from .quality import QualityEvidence
+
+def _canonical(value: dict) -> str:
+    return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
+
 class RegistryStore:
     def __init__(self,database: str=":memory:"):
         self.db=sqlite3.connect(database); self.db.execute("PRAGMA foreign_keys=ON")
@@ -15,23 +19,33 @@ class RegistryStore:
         """); self.db.commit()
     def close(self): self.db.close()
     def put_source(self,source: SourceRecord,*,expected_version: int|None=None)->int:
-        row=self.db.execute("SELECT version FROM sources WHERE source_id=?",(source.source_id,)).fetchone()
-        if row is None:
-            if expected_version not in (None,0): raise ValueError("source version conflict")
-            version=1
-            self.db.execute("INSERT INTO sources(source_id,record_json,version) VALUES(?,?,?)",(source.source_id,json.dumps(asdict(source),default=lambda x:x.value,sort_keys=True),version))
-        else:
-            if expected_version != row[0]: raise ValueError("source version conflict")
-            version=row[0]+1
-            self.db.execute("UPDATE sources SET record_json=?,version=?,updated_at=CURRENT_TIMESTAMP WHERE source_id=?",(json.dumps(asdict(source),default=lambda x:x.value,sort_keys=True),version,source.source_id))
-        self.db.commit(); return version
+        record=_canonical(asdict(source))
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row=self.db.execute("SELECT version FROM sources WHERE source_id=?",(source.source_id,)).fetchone()
+            if row is None:
+                if expected_version not in (None,0): raise ValueError("source version conflict")
+                version=1
+                self.db.execute("INSERT INTO sources(source_id,record_json,version) VALUES(?,?,?)",(source.source_id,record,version))
+            else:
+                if expected_version != row[0]: raise ValueError("source version conflict")
+                version=row[0]+1
+                self.db.execute("UPDATE sources SET record_json=?,version=?,updated_at=CURRENT_TIMESTAMP WHERE source_id=?",(record,version,source.source_id))
+        return version
     def get_source_record(self,source_id: str)->dict:
         row=self.db.execute("SELECT record_json,version FROM sources WHERE source_id=?",(source_id,)).fetchone()
         if row is None: raise KeyError(source_id)
         return {"record":json.loads(row[0]),"version":row[1]}
-    def add_evidence(self,evidence: QualityEvidence,*,content_hash: str)->None:
-        if not evidence.evidence_id or not evidence.source_id or not content_hash: raise ValueError("evidence id, source id and content hash required")
-        self.db.execute("INSERT INTO evidence(evidence_id,source_id,record_json,content_hash) VALUES(?,?,?,?)",(evidence.evidence_id,evidence.source_id,json.dumps(asdict(evidence),sort_keys=True),content_hash)); self.db.commit()
+    def add_evidence(self,evidence: QualityEvidence,*,expected_content_hash: str|None=None)->str:
+        if not evidence.evidence_id or not evidence.source_id: raise ValueError("evidence id and source id required")
+        record=_canonical(asdict(evidence))
+        digest="sha256:"+hashlib.sha256(record.encode("utf-8")).hexdigest()
+        if expected_content_hash is not None and expected_content_hash != digest:
+            raise ValueError("evidence content hash mismatch")
+        with self.db:
+            self.db.execute("INSERT INTO evidence(evidence_id,source_id,record_json,content_hash) VALUES(?,?,?,?)",
+                (evidence.evidence_id,evidence.source_id,record,digest))
+        return digest
     def get_evidence(self,evidence_id: str)->dict:
         row=self.db.execute("SELECT source_id,record_json,content_hash,created_at FROM evidence WHERE evidence_id=?",(evidence_id,)).fetchone()
         if row is None: raise KeyError(evidence_id)
