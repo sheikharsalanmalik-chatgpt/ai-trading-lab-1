@@ -5,7 +5,7 @@
 ## Source Registry
 Each source record captures a stable internal ID, operator, source type, canonical URL, coverage, data classes, access mode, permission status, cost status, lifecycle, permitted uses, freshness profile, adapter identity/version and known limitations.
 
-Use is scoped. A source passes the current gate only when it is ACTIVE, permission is PERMITTED, access is available, the requested data class is listed and the intended use is explicitly permitted. An ACTIVE record must identify its adapter and version. This does not independently verify provider terms; an authorized human must establish the permission record.
+Use is scoped. A source passes the current gate only when it is ACTIVE, permission is PERMITTED, access is available, the requested data class is listed and the intended use is explicitly permitted. Paid sources additionally require a separate explicit cost approval. An ACTIVE record must identify its adapter and version. This does not independently verify provider terms; an authorized human must establish the permission record.
 
 ## Canonical identity
 Entities have opaque stable internal IDs and distinct types: project, organization, network, asset, contract deployment, wallet, venue, instrument and attributed identity label. External identifiers are namespaced aliases with source and confidence, not primary keys.
