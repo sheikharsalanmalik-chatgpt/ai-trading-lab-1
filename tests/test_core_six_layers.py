@@ -9,6 +9,7 @@ from atl_core.policy import AuthorizationPolicy, ActionClass
 from atl_core.runtime import ControlledRuntime, TaskState, WorkerRegistry, WorkerRegistration
 from atl_core.observability import build_run_report
 from atl_core.adapters import AdapterGateway, AdapterRegistration, ReplayV02Adapter
+from atl_core.contracts import HandoffEnvelope
 from atl_replay.ledger import ReplayEvent
 
 NOW="2027-01-01T00:00:00Z"
@@ -43,8 +44,10 @@ def test_registry_source_versioning_and_immutable_evidence():
     store=RegistryStore()
     assert store.put_source(source())==1
     assert store.put_source(source(),expected_version=1)==2
+    assert store.put_freshness_profile(FreshnessProfile("ohlcv-live","ohlcv",300))==1
+    assert store.get_freshness_profile("ohlcv-live")["record"]["max_age_seconds"]==300
     with pytest.raises(ValueError,match="version conflict"): store.put_source(source(),expected_version=1)
-    digest=store.add_evidence(evidence())
+    digest=store.add_evidence(evidence(),intended_use="research")
     assert digest.startswith("sha256:")
     assert store.get_evidence("ev-1")["content_hash"]==digest
     with pytest.raises(ValueError,match="content hash mismatch"): store.add_evidence(evidence(evidence_id="ev-2"),expected_content_hash="sha256:wrong")
@@ -75,12 +78,20 @@ def test_runtime_is_policy_gated_and_idempotent_and_report_verifies_chain():
     assert report.chain_valid and report.event_types["task.submitted"]==2
 
 def test_adapter_gateway_requires_explicit_engine_and_record_type_allowlist():
-    gateway=AdapterGateway()
-    envelope=SimpleNamespace(source_engine="scanner",record_type="candidate")
+    approvals=ApprovalStore()
+    gateway=AdapterGateway(approvals)
+    envelope=HandoffEnvelope(event_id="e1",run_id="r1",source_engine="scanner",record_type="candidate",
+        created_at_utc=NOW,schema_version="1.0",status="NEW",payload={})
     with pytest.raises(PermissionError): gateway.accept(envelope)
-    gateway.register(AdapterRegistration("scanner","1.0",True,("candidate",)))
+    registration=AdapterRegistration("scanner","1.0",True,("candidate",))
+    with pytest.raises(PermissionError): gateway.register(registration,now_utc=NOW)
+    approvals.record(subject_id="scanner",action="enable_adapter",scope="1.0|candidate",
+        decision="APPROVED",approver="operator",rationale="test approval",policy_version="p1")
+    gateway.register(registration,now_utc=NOW)
     assert gateway.accept(envelope) is envelope
-    with pytest.raises(PermissionError): gateway.accept(SimpleNamespace(source_engine="scanner",record_type="trade"))
+    disallowed=HandoffEnvelope(event_id="e2",run_id="r1",source_engine="scanner",record_type="trade",
+        created_at_utc=NOW,schema_version="1.0",status="NEW",payload={})
+    with pytest.raises(PermissionError): gateway.accept(disallowed)
 
 def test_quality_missing_value_or_provenance_is_not_evaluable():
     p=FreshnessProfile("ohlcv-live","ohlcv",300)
@@ -92,7 +103,7 @@ def test_registry_persists_across_reopen_and_rejects_hash_tampering(tmp_path):
     db=str(tmp_path/"registry.sqlite")
     first=RegistryStore(db)
     first.put_source(source())
-    digest=first.add_evidence(evidence())
+    digest=first.add_evidence(evidence(),intended_use="research")
     first.close()
     second=RegistryStore(db)
     assert second.get_source_record("src-1")["version"]==1
@@ -140,7 +151,10 @@ def test_stage5_replay_v02_exports_to_common_handoff_contract():
     record=records[0]
     assert record.source_engine=="atl_replay" and record.record_type=="replay_event"
     assert record.instrument_id is None
-    gateway=AdapterGateway()
-    gateway.register(AdapterRegistration("atl_replay","0.1.0",True,("replay_event",)))
+    approvals=ApprovalStore()
+    approvals.record(subject_id="atl_replay",action="enable_adapter",scope="0.1.0|replay_event",
+        decision="APPROVED",approver="operator",rationale="test adapter approval",policy_version="p1")
+    gateway=AdapterGateway(approvals)
+    gateway.register(AdapterRegistration("atl_replay","0.1.0",True,("replay_event",)),now_utc=NOW)
     assert gateway.accept(record)==record
     assert adapter.export_records(since_utc="2027-01-02T00:00:00Z")==[]
