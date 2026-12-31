@@ -4,7 +4,7 @@ This increment is stacked on Lab Core foundation v0.1. It is a local reference/c
 
 ## Six layers and current implementation
 
-1. **Quality/freshness:** data-class-specific profiles can be versioned persistently. Observation, publication, or period-end anchors are explicit. Missing or malformed evidence is NOT_EVALUABLE; structural defects/conflicts are FAIL; quarantined records remain QUARANTINED. Future timestamps and stale observations fail closed.
+1. **Quality/freshness:** data-class-specific profiles can be versioned persistently. Observation, publication, or period-end anchors are explicit. Missing or malformed evidence is NOT_EVALUABLE; structural defects/conflicts are FAIL; quarantined records remain QUARANTINED. Future timestamps and stale observations fail closed. Retrieval-time freshness is separately configurable and has no arbitrary multiplier.
 2. **Persistent registry/provenance:** SQLite source records use optimistic version checks. Freshness profiles are versioned. Evidence records are immutable and their canonical JSON SHA-256 is computed internally. Evidence insertion requires the source to be ACTIVE, permission PERMITTED, intended use allowed, data class covered, access available and any paid cost explicitly approved.
 3. **Governance:** approval records are append-only, scoped to subject/action/versioned capability, carry approver/rationale/policy version and can expire or be revoked. Adapter enablement checks this approval store. Caller identity is not authenticated by this local library.
 4. **Controlled runtime:** only explicitly registered in-process handlers for RESEARCH or SIMULATION can execute. Task identity is deterministic and idempotent. Completed tasks return their recorded result. A worker found started without a terminal event is marked recovery-required and is not automatically replayed. No shell, arbitrary tool, external-write or trade execution is exposed.
@@ -13,8 +13,8 @@ This increment is stacked on Lab Core foundation v0.1. It is a local reference/c
 
 ## Verified tests
 
-- GitHub Actions run [53047773462](https://github.com/sheikharsalanmalik-chatgpt/ai-trading-lab-1/actions/runs/53047773462) completed successfully.
-- 110 tests passed.
+- GitHub Actions run [53047956363](https://github.com/sheikharsalanmalik-chatgpt/ai-trading-lab-1/actions/runs/53047773462) completed successfully.
+- 111 tests passed.
 - Stage 5 OOS CLI smoke check passed.
 - CI is synthetic/unit/contract verification. It does not mean historical replay data was ingested, strategy results were validated, or an autonomous production system is operational.
 
