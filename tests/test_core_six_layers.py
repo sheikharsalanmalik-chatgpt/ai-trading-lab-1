@@ -178,3 +178,10 @@ def test_registry_refuses_evidence_from_unapproved_or_paid_unapproved_sources():
         adapter_id="paid-adapter",adapter_version="1.0",cost_approved=False)
     store.put_source(paid)
     with pytest.raises(PermissionError): store.add_evidence(evidence(source_id="paid"),intended_use="research")
+
+def test_retrieval_freshness_is_optional_and_explicit_per_profile():
+    p=FreshnessProfile("ohlcv-strict","ohlcv",300,max_retrieval_age_seconds=20)
+    assert "retrieval_record_stale" in evaluate_quality(evidence(),p,evaluated_at_utc=NOW).reasons
+    p_without_retrieval_limit=FreshnessProfile("ohlcv-batch","ohlcv",300)
+    assert evaluate_quality(evidence(retrieved_at_utc="2026-12-30T00:00:00Z"),p_without_retrieval_limit,
+        evaluated_at_utc=NOW).status is QualityStatus.PASS
