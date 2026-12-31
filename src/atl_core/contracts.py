@@ -20,7 +20,7 @@ def _validate_json_value(value: Any, path: str = "payload") -> None:
     if isinstance(value, float):
         if not math.isfinite(value): raise ValueError(f"{path} contains a non-finite number")
         return
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         for i, item in enumerate(value): _validate_json_value(item, f"{path}[{i}]")
         return
     if isinstance(value, dict):
