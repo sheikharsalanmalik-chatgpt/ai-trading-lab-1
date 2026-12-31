@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
+import json
 from typing import Callable
 from uuid import NAMESPACE_URL, uuid5
 from .contracts import canonical_json
@@ -66,11 +67,9 @@ class ControlledRuntime:
         worker=self.workers.get(task.engine_id,task.operation)
         if worker.action is not task.action: raise PermissionError("worker action does not match task authorization")
         events=self.ledger.events(task.run_id)
-        completed=next((e for e in reversed(events) if e["event_type"]=="task.completed" and e["payload_json"].find(task.task_id)>=0),None)
-        if completed is not None:
-            import json
-            return json.loads(completed["payload_json"])["result"]
-        started=next((e for e in reversed(events) if e["event_type"]=="task.started" and e["payload_json"].find(task.task_id)>=0),None)
+        completed=next((e for e in reversed(events) if e["event_type"]=="task.completed" and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
+        if completed is not None: return json.loads(completed["payload_json"])["result"]
+        started=next((e for e in reversed(events) if e["event_type"]=="task.started" and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
         if started is not None:
             self.ledger.append_event(task.run_id,"task.recovery_required",{"task_id":task.task_id,"reason":"worker_started_without_terminal_record; automatic replay withheld"},idempotency_key=task.idempotency_key+":recovery-required")
             raise RuntimeError("task requires operator recovery; worker was not replayed")
