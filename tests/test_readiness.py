@@ -7,17 +7,22 @@ from atl_replay.readiness import build_readiness_report
 
 def _inputs(tmp_path):
     manifests = []
+    oos_start = 1792324800000
+    oos_end = 1797508800000
     for symbol in FROZEN_COHORT:
         for interval in INTERVAL_MS:
+            interval_ms = INTERVAL_MS[interval]
+            first = ((oos_start + interval_ms - 1) // interval_ms) * interval_ms
+            last = ((oos_end - 1) // interval_ms) * interval_ms
             manifests.append({
                 "symbol": symbol, "interval": interval,
                 "content_sha256": "a" * 64, "manifest_sha256": "b" * 64,
                 "gap_count": 0, "gaps": [], "leading_missing_candles": 0, "trailing_missing_candles": 0,
                 "requested_start_time_ms": 1790000000000, "requested_end_time_ms": 1800000000000,
-                "interval_ms": INTERVAL_MS[interval],
-                "first_open_time_ms": ((1792324800000 + INTERVAL_MS[interval] - 1) // INTERVAL_MS[interval]) * INTERVAL_MS[interval],
-                "last_open_time_ms": ((1797508800000 - 1) // INTERVAL_MS[interval]) * INTERVAL_MS[interval],
-                "row_count": (((1797508800000 - 1) // INTERVAL_MS[interval]) - ((1792324800000 + INTERVAL_MS[interval] - 1) // INTERVAL_MS[interval])) // INTERVAL_MS[interval] + 1,
+                "interval_ms": interval_ms,
+                "first_open_time_ms": first,
+                "last_open_time_ms": last,
+                "row_count": (last - first) // interval_ms + 1,
             })
     ingestion = {"status": "COMPLETE", "symbols_expected": list(FROZEN_COHORT),
                  "datasets_expected": len(FROZEN_COHORT) * len(INTERVAL_MS), "manifests": manifests}
@@ -89,7 +94,6 @@ def test_duplicate_evidence_decision_blocks_readiness(tmp_path):
     assert any(x["code"] == "duplicate_evidence_key" for x in report["issues"])
 
 
-
 def test_boolean_gap_count_is_rejected(tmp_path):
     ip, ep = _inputs(tmp_path)
     ingestion = json.loads(ip.read_text())
@@ -130,6 +134,7 @@ def test_manifest_interval_and_gap_details_are_checked(tmp_path):
     codes = {x["code"] for x in report["issues"]}
     assert "dataset_interval_ms_mismatch" in codes
     assert "manifest_gap_details_nonempty" in codes
+
 
 def test_off_grid_candle_bounds_block_readiness(tmp_path):
     ip, ep = _inputs(tmp_path)
