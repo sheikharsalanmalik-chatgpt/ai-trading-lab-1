@@ -61,6 +61,7 @@ class SourceRecord:
     cost_status: CostStatus
     lifecycle_status: SourceLifecycle
     permitted_uses: tuple[str, ...] = ()
+    cost_approved: bool = False
     rate_limit_notes: str | None = None
     freshness_profile_id: str | None = None
     adapter_id: str | None = None
@@ -94,4 +95,5 @@ class SourceRecord:
             and self.access_mode is not AccessMode.UNAVAILABLE
             and data_class in self.data_classes
             and intended_use in self.permitted_uses
+            and (self.cost_status is not CostStatus.PAID or self.cost_approved)
         )
