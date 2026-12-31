@@ -69,6 +69,16 @@ class SourceRecord:
     known_limitations: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        enum_fields = {
+            "source_type": SourceType, "access_mode": AccessMode,
+            "permission_status": PermissionStatus, "cost_status": CostStatus,
+            "lifecycle_status": SourceLifecycle,
+        }
+        for field_name, enum_type in enum_fields.items():
+            if not isinstance(getattr(self, field_name), enum_type):
+                raise ValueError(f"{field_name} must be a {enum_type.__name__}")
+        if not isinstance(self.cost_approved, bool):
+            raise ValueError("cost_approved must be a boolean")
         for field_name in ("source_id", "source_name", "operator", "canonical_url"):
             value = getattr(self, field_name)
             if not isinstance(value, str) or not value.strip():
