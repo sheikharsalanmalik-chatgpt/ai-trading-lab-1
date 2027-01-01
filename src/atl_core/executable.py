@@ -13,7 +13,7 @@ from threading import Event
 import json
 import math
 import time
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from .orchestration import WorkflowPlan, WorkflowStep, topological_order
@@ -146,6 +146,7 @@ class WorkflowOrchestrator:
         run_id: str | None = None,
         timeout_seconds: float | None = None,
         cancellation: CancellationToken | None = None,
+        on_step_completed: Callable[[str, ExecutableStep, dict[str, Any]], None] | None = None,
     ) -> WorkflowExecutionReport:
         if not isinstance(workflow, ExecutableWorkflow):
             raise TypeError("workflow must be an ExecutableWorkflow")
@@ -153,6 +154,8 @@ class WorkflowOrchestrator:
             raise ValueError("run_id must be a non-empty string when supplied")
         if cancellation is not None and not isinstance(cancellation, CancellationToken):
             raise TypeError("cancellation must be a CancellationToken")
+        if on_step_completed is not None and not callable(on_step_completed):
+            raise TypeError("on_step_completed must be callable when supplied")
         if timeout_seconds is not None and (
             not isinstance(timeout_seconds, (int, float))
             or isinstance(timeout_seconds, bool)
@@ -253,6 +256,19 @@ class WorkflowOrchestrator:
                     record_lease_released(item, "worker_completed")
                     results[item.step.step_id] = result
                     states[item.step.step_id] = "COMPLETED"
+                    if on_step_completed is not None:
+                        try:
+                            on_step_completed(run_id, item.step, result)
+                        except Exception as exc:
+                            self.ledger.append_event(
+                                run_id, "workflow.step_callback_failed",
+                                {"step_id": item.step.step_id, "error_type": type(exc).__name__,
+                                 "message": str(exc)},
+                                idempotency_key=(
+                                    f"orchestrator:{workflow.workflow_id}:{item.step.step_id}:"
+                                    f"callback-failed:{item.prepared.attempt}"
+                                ),
+                            )
 
         def stop_running(reason: str) -> None:
             nonlocal detached_workers
