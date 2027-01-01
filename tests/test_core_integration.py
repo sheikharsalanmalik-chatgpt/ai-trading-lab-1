@@ -51,7 +51,7 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
         "risk-review", "check", ActionClass.SIMULATION,
         risk_check, replay_safe=True,
     ))
-    bus.subscribe("reporting-consumer", record_types=("workflow_step_result",))
+    bus.subscribe("reporting-consumer", record_types=("workflow_step_result", "workflow_run_summary"))
     workflow = ExecutableWorkflow("synthetic-research-flow", "1.0", (
         ExecutableStep("research", "market-research", "summarize", payload={"topic": "synthetic"}),
         ExecutableStep("risk", "risk-review", "check", depends_on=("research",), action=ActionClass.SIMULATION),
