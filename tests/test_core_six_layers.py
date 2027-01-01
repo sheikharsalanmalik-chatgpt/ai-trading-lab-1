@@ -59,18 +59,38 @@ def test_quality_does_not_substitute_observation_for_publication_anchor():
     assert result.status is QualityStatus.NOT_EVALUABLE
     assert "required_freshness_anchor_missing_or_invalid" in result.reasons
 
-def test_registry_source_versioning_and_immutable_evidence():
+def test_registry_source_versioning_rollback_and_immutable_evidence():
     store=RegistryStore()
-    assert store.put_source(source())==1
-    assert store.put_source(source(),expected_version=1)==2
-    assert store.put_freshness_profile(FreshnessProfile("ohlcv-live","ohlcv",300))==1
+    assert store.put_source(source(),change_note="initial approved source") == 1
+    changed=replace(source(),source_name="Example v2")
+    assert store.put_source(changed,expected_version=1,change_note="rename source") == 2
+    assert store.get_source_version("src-1",1)["record"]["source_name"]=="Example"
+    assert store.get_source_version("src-1",2)["record"]["source_name"]=="Example v2"
+    assert len(store.list_source_versions("src-1"))==2
+    assert store.restore_source_version("src-1",1,expected_current_version=2)==3
+    assert store.get_source_record("src-1")["record"]["source_name"]=="Example"
+    assert store.get_source_record("src-1")["version"]==3
+
+    profile=FreshnessProfile("ohlcv-live","ohlcv",300)
+    assert store.put_freshness_profile(profile,change_note="initial freshness rule")==1
+    assert store.put_freshness_profile(FreshnessProfile("ohlcv-live","ohlcv",600),
+        expected_version=1,change_note="relaxed freshness")==2
+    assert store.get_freshness_profile_version("ohlcv-live",1)["record"]["max_age_seconds"]==300
+    assert store.restore_freshness_profile_version("ohlcv-live",1,expected_current_version=2)==3
     assert store.get_freshness_profile("ohlcv-live")["record"]["max_age_seconds"]==300
-    with pytest.raises(ValueError,match="version conflict"): store.put_source(source(),expected_version=1)
+
+    with pytest.raises(ValueError,match="version conflict"):
+        store.put_source(source(),expected_version=1)
     digest=store.add_evidence(evidence(),intended_use="research")
     assert digest.startswith("sha256:")
     assert store.get_evidence("ev-1")["content_hash"]==digest
-    with pytest.raises(ValueError,match="content hash mismatch"): store.add_evidence(evidence(evidence_id="ev-2"),intended_use="research",expected_content_hash="sha256:wrong")
-    with pytest.raises(Exception): store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
+    assert store.get_evidence("ev-1")["hash_kind"]=="QUALITY_EVIDENCE_DESCRIPTOR"
+    with pytest.raises(ValueError,match="content hash mismatch"):
+        store.add_evidence(evidence(evidence_id="ev-2"),intended_use="research",expected_content_hash="sha256:wrong")
+    with pytest.raises(Exception):
+        store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
+    with pytest.raises(Exception):
+        store.db.execute("DELETE FROM source_versions WHERE source_id='src-1'")
 
 def test_approval_is_scoped_expiring_authenticated_and_append_only():
     store,verifier,clock=approval_setup()
