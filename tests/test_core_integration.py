@@ -60,7 +60,11 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     coordinator = WorkflowHandoffCoordinator(WorkflowOrchestrator(runtime, max_workers=2), bus)
     publication = coordinator.execute_and_publish(workflow)
     report = publication.execution
-    assert report.status is WorkflowStatus.COMPLETED, report.task_states
+    failure_events = [
+        json.loads(event["payload_json"]) for event in ledger.events(report.run_id)
+        if event["event_type"] == "task.failed"
+    ]
+    assert report.status is WorkflowStatus.COMPLETED, (report.task_states, failure_events)
     assert report.results["risk"]["risk_gate"] == "PASS"
     assert observed_upstream == ["research"]  # Downstream worker received the upstream handoff before it ran.
     assert len(publication.published_message_ids) == 3
