@@ -104,7 +104,7 @@ class WorkflowLedger:
             ).fetchall()
         else:
             rows = self._db.execute(
-                "SELECT * FROM workflow_runs WHERE status=? ORDER BY created_at_utc DESC, rowid DESC LIMIT ?",
+                "SELECT * FROM workflow_runs WHERE status=? ORDER BY updated_at_utc DESC, rowid DESC LIMIT ?",
                 (status.value, limit),
             ).fetchall()
         return [
