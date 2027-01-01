@@ -196,41 +196,47 @@ class WorkflowOrchestrator:
         detached_workers = False
 
         def submit_and_cancel(step: ExecutableStep, reason: str) -> None:
+            payload = {
+                "inputs": step.payload,
+                "dependency_results": {dep: results[dep] for dep in step.depends_on if dep in results},
+            }
             task = self.runtime.submit(
                 run_id=run_id,
                 engine_id=step.engine_id,
                 operation=step.operation,
                 idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                 action=step.action,
+                input_payload=payload,
+                workflow_step_id=step.step_id,
             )
             self.runtime.record_cancelled(task, reason)
             states[step.step_id] = "CANCELLED"
 
         def record_lease_released(item: _RunningTask, reason: str) -> None:
             self.ledger.append_event(run_id, "task.lease_released",
-                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                {"task_id": item.task.task_id, "lease_id": item.lease_id, "attempt": item.prepared.attempt,
                  "owner_id": item.owner_id, "reason": reason},
-                idempotency_key=item.task.idempotency_key + ":lease-released")
+                idempotency_key=f"{item.task.idempotency_key}:lease-released:{item.prepared.attempt}")
 
         def record_lease_expired(item: _RunningTask, reason: str) -> None:
             self.ledger.append_event(run_id, "task.lease_expired",
-                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                {"task_id": item.task.task_id, "lease_id": item.lease_id, "attempt": item.prepared.attempt,
                  "owner_id": item.owner_id, "reason": reason,
                  "lease_expires_at_utc": item.lease_expires_at_utc},
-                idempotency_key=item.task.idempotency_key + ":lease-expired")
+                idempotency_key=f"{item.task.idempotency_key}:lease-expired:{item.prepared.attempt}")
 
         def record_lease_abandoned(item: _RunningTask, reason: str) -> None:
             self.ledger.append_event(run_id, "task.lease_abandoned",
-                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                {"task_id": item.task.task_id, "lease_id": item.lease_id, "attempt": item.prepared.attempt,
                  "owner_id": item.owner_id, "reason": reason,
                  "lease_expires_at_utc": item.lease_expires_at_utc},
-                idempotency_key=item.task.idempotency_key + ":lease-abandoned")
+                idempotency_key=f"{item.task.idempotency_key}:lease-abandoned:{item.prepared.attempt}")
 
         def finish_future(future: Future, item: _RunningTask) -> None:
             try:
                 result = future.result()
             except Exception as exc:
-                self.runtime.record_failed(item.task, exc)
+                self.runtime.record_failed(item.task, exc, attempt=item.prepared.attempt)
                 record_lease_released(item, "worker_failed")
                 states[item.step.step_id] = "FAILED"
             else:
@@ -239,7 +245,8 @@ class WorkflowOrchestrator:
                 except Exception as exc:
                     record_lease_expired(item, f"result_persistence_failed:{type(exc).__name__}")
                     self.runtime.record_recovery_required(
-                        item.task, f"worker returned but result persistence failed: {type(exc).__name__}"
+                        item.task, f"worker returned but result persistence failed: {type(exc).__name__}",
+                        attempt=item.prepared.attempt
                     )
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
                 else:
@@ -261,7 +268,7 @@ class WorkflowOrchestrator:
                     finish_future(future, item)
                 else:
                     record_lease_abandoned(item, reason)
-                    self.runtime.record_recovery_required(item.task, reason)
+                    self.runtime.record_recovery_required(item.task, reason, attempt=item.prepared.attempt)
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
                     detached_workers = True
                 del running[future]
@@ -289,12 +296,18 @@ class WorkflowOrchestrator:
                     dependency_states = [states.get(dep) for dep in step.depends_on]
                     if any(state in ("FAILED", "BLOCKED", "CANCELLED", "RECOVERY_REQUIRED", "SKIPPED")
                            for state in dependency_states):
+                        skipped_payload = {
+                            "inputs": step.payload,
+                            "dependency_results": {dep: results[dep] for dep in step.depends_on if dep in results},
+                        }
                         task = self.runtime.submit(
                             run_id=run_id,
                             engine_id=step.engine_id,
                             operation=step.operation,
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                             action=step.action,
+                            input_payload=skipped_payload,
+                            workflow_step_id=step.step_id,
                         )
                         self.ledger.append_event(run_id, "task.skipped",
                             {"task_id": task.task_id, "reason": "dependency_not_completed"},
@@ -312,22 +325,24 @@ class WorkflowOrchestrator:
                         step = steps[step_id]
                         if not all(states.get(dep) == "COMPLETED" for dep in step.depends_on):
                             continue
+                        payload = {
+                            "inputs": step.payload,
+                            "dependency_results": {dep: results[dep] for dep in step.depends_on},
+                        }
                         task = self.runtime.submit(
                             run_id=run_id,
                             engine_id=step.engine_id,
                             operation=step.operation,
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                             action=step.action,
+                            input_payload=payload,
+                            workflow_step_id=step.step_id,
                         )
                         pending.remove(step_id)
                         if task.state is TaskState.BLOCKED:
                             states[step_id] = "BLOCKED"
                             scheduled = True
                             break
-                        payload = {
-                            "inputs": step.payload,
-                            "dependency_results": {dep: results[dep] for dep in step.depends_on},
-                        }
                         try:
                             prepared = self.runtime.prepare(task, payload)
                         except Exception as exc:
@@ -359,9 +374,9 @@ class WorkflowOrchestrator:
                             else "NO_EXPIRY"
                         )
                         self.ledger.append_event(run_id, "task.lease_acquired",
-                            {"task_id": task.task_id, "lease_id": lease_id,
+                            {"task_id": task.task_id, "lease_id": lease_id, "attempt": prepared.attempt,
                              "owner_id": owner_id, "lease_expires_at_utc": lease_expiry},
-                            idempotency_key=task.idempotency_key + ":lease-acquired")
+                            idempotency_key=f"{task.idempotency_key}:lease-acquired:{prepared.attempt}")
                         future = executor.submit(self.runtime.invoke_prepared, prepared)
                         running[future] = _RunningTask(
                             step, task, prepared, now, task_deadline,
@@ -377,12 +392,19 @@ class WorkflowOrchestrator:
                 if not running:
                     # The DAG is acyclic, so this is a defensive fail-closed guard.
                     for step_id in sorted(tuple(pending), key=order.index):
+                        skipped_step = steps[step_id]
+                        skipped_payload = {
+                            "inputs": skipped_step.payload,
+                            "dependency_results": {dep: results[dep] for dep in skipped_step.depends_on if dep in results},
+                        }
                         task = self.runtime.submit(
                             run_id=run_id,
-                            engine_id=steps[step_id].engine_id,
-                            operation=steps[step_id].operation,
+                            engine_id=skipped_step.engine_id,
+                            operation=skipped_step.operation,
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step_id}",
-                            action=steps[step_id].action,
+                            action=skipped_step.action,
+                            input_payload=skipped_payload,
+                            workflow_step_id=skipped_step.step_id,
                         )
                         self.ledger.append_event(run_id, "task.skipped",
                             {"task_id": task.task_id, "reason": "no_runnable_dependency_path"},

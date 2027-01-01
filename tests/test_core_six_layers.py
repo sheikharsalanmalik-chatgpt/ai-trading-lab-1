@@ -172,9 +172,12 @@ def test_runtime_executes_only_registered_local_research_workers_and_is_idempote
     workers.register(WorkerRegistration("research","summarize",ActionClass.RESEARCH,
         lambda payload,key: (calls.append(key) or {"summary":payload["text"].upper()})))
     runtime=ControlledRuntime(ledger,AuthorizationPolicy(),workers)
-    task=runtime.submit(run_id=run.run_id,engine_id="research",operation="summarize",idempotency_key="task-1")
+    task=runtime.submit(run_id=run.run_id,engine_id="research",operation="summarize",idempotency_key="task-1",
+        input_payload={"text":"signal"})
     assert runtime.execute(task,{"text":"signal"})=={"summary":"SIGNAL"}
-    assert runtime.execute(task,{"text":"ignored"})=={"summary":"SIGNAL"}
+    assert runtime.execute(task,{"text":"signal"})=={"summary":"SIGNAL"}
+    with pytest.raises(PermissionError):
+        runtime.execute(task,{"text":"ignored"})
     assert calls==["task-1"]
     with pytest.raises(PermissionError):
         workers.register(WorkerRegistration("broker","place-order",ActionClass.EXECUTION,lambda p,k:{}))
@@ -262,3 +265,12 @@ def test_retrieval_freshness_is_optional_and_explicit_per_profile():
     p_without_retrieval_limit=FreshnessProfile("ohlcv-batch","ohlcv",300)
     assert evaluate_quality(evidence(retrieved_at_utc="2026-12-30T00:00:00Z"),p_without_retrieval_limit,
         evaluated_at_utc=NOW).status is QualityStatus.PASS
+
+def test_runtime_rejects_oversized_durable_task_inputs():
+    ledger=WorkflowLedger()
+    run=ledger.create_run("size-limit")
+    runtime=ControlledRuntime(ledger,AuthorizationPolicy())
+    with pytest.raises(ValueError,match="256 KiB"):
+        runtime.submit(run_id=run.run_id,engine_id="research",operation="oversized",
+            idempotency_key="too-large",input_payload={"blob":"x"*(256*1024)})
+    assert not any(event["event_type"]=="task.submitted" for event in ledger.events(run.run_id))

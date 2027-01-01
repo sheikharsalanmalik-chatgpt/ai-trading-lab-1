@@ -92,6 +92,28 @@ class WorkflowLedger:
                            row["created_at_utc"], row["updated_at_utc"])
 
     @serialized
+    def list_runs(self, *, status: WorkflowStatus | None = None, limit: int = 100) -> list[WorkflowRun]:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if status is not None and not isinstance(status, WorkflowStatus):
+            raise ValueError("status must be a WorkflowStatus")
+        if status is None:
+            rows = self._db.execute(
+                "SELECT * FROM workflow_runs ORDER BY updated_at_utc DESC, rowid DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = self._db.execute(
+                "SELECT * FROM workflow_runs WHERE status=? ORDER BY updated_at_utc DESC, rowid DESC LIMIT ?",
+                (status.value, limit),
+            ).fetchall()
+        return [
+            WorkflowRun(row["run_id"], row["workflow_name"], WorkflowStatus(row["status"]),
+                        row["created_at_utc"], row["updated_at_utc"])
+            for row in rows
+        ]
+
+    @serialized
     def transition(self, run_id: str, target: WorkflowStatus, *, idempotency_key: str,
                    reason: str | None = None) -> WorkflowRun:
         if not idempotency_key: raise ValueError("idempotency_key is required")
@@ -154,6 +176,10 @@ class WorkflowLedger:
             (event_id, run_id, event_type, created_at_utc, idempotency_key, payload_json, previous_hash, event_hash)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (event_id, run_id, event_type, created_at, idempotency_key, payload_json, previous_hash, event_hash))
+        self._db.execute(
+            "UPDATE workflow_runs SET updated_at_utc=? WHERE run_id=?",
+            (created_at, run_id),
+        )
         return event_id
 
     @serialized
