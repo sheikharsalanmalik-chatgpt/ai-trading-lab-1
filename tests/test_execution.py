@@ -38,13 +38,30 @@ class ExecutionTests(unittest.TestCase):
             slippage_bps=10, fee_bps_per_side=10,
         )
 
-    def test_breakout_retest_can_be_after_the_synchronized_4h_breakout(self):
+    def test_breakout_retest_after_noncommon_1h_close_is_rejected(self):
         one_h, four_h = make_history()
         retest_signal = SimpleNamespace(
             signal_index_1h=200,
             entry_index_1h=201,
             signal_index_4h=49,
             signal_time_ms=one_h[200].close_time + 1,
+            breakout_level=99.0,
+        )
+        result = simulate_family_trade(
+            one_h, four_h, retest_signal,
+            family="Breakout Confirmation", horizon_bars=24,
+            slippage_bps=10, fee_bps_per_side=10,
+        )
+        self.assertEqual(result["status"], "REJECTED")
+        self.assertEqual(result["reason"], "INVALID_BREAKOUT_RETEST_TIMESTAMP")
+
+    def test_breakout_retest_at_exact_common_close_is_accepted(self):
+        one_h, four_h = make_history()
+        retest_signal = SimpleNamespace(
+            signal_index_1h=199,
+            entry_index_1h=200,
+            signal_index_4h=49,
+            signal_time_ms=one_h[199].close_time + 1,
             breakout_level=99.0,
         )
         result = simulate_family_trade(
