@@ -9,11 +9,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import math
 import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Callable
+from typing import Callable, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -70,6 +71,65 @@ def download_archive_bytes(
                 raise BinanceRetrievalError(f"Binance Vision network failure: {url}") from exc
             sleep(min(2 ** attempt, 30))
     raise BinanceRetrievalError(f"Binance Vision retries exhausted: {url}")
+
+
+def check_daily_archive_sidecars(
+    final_day: date,
+    *,
+    symbols: Sequence[str] = FROZEN_COHORT,
+    intervals: Sequence[str] = ("1h", "4h"),
+    archive_fetcher: Callable[[str], bytes | None] = download_archive_bytes,
+    request_spacing_seconds: float = 0.2,
+    sleep=time.sleep,
+) -> list[dict]:
+    """Check daily archive checksum sidecars only; never download candle ZIPs."""
+    if not isinstance(final_day, date) or isinstance(final_day, datetime):
+        raise ValueError("final_day must be a calendar date")
+    symbol_list = tuple(symbols)
+    interval_list = tuple(intervals)
+    if not symbol_list or len(set(symbol_list)) != len(symbol_list):
+        raise ValueError("symbols must be a nonempty unique sequence")
+    if not interval_list or len(set(interval_list)) != len(interval_list):
+        raise ValueError("intervals must be a nonempty unique sequence")
+    if any(interval not in INTERVAL_MS for interval in interval_list):
+        raise ValueError("only supported Binance Spot intervals may be checked")
+    if (
+        not isinstance(request_spacing_seconds, (int, float))
+        or isinstance(request_spacing_seconds, bool)
+        or not math.isfinite(float(request_spacing_seconds))
+        or request_spacing_seconds < 0
+    ):
+        raise ValueError("request_spacing_seconds must be nonnegative")
+    missing = []
+    request_index = 0
+    for symbol in symbol_list:
+        for interval in interval_list:
+            if request_index and request_spacing_seconds:
+                sleep(request_spacing_seconds)
+            request_index += 1
+            filename = f"{symbol}-{interval}-{final_day:%Y-%m-%d}.zip"
+            url = f"{BASE_URL}/daily/klines/{symbol}/{interval}/{filename}.CHECKSUM"
+            try:
+                payload = archive_fetcher(url)
+                if payload is None:
+                    missing.append({
+                        "symbol": symbol, "interval": interval, "url": url,
+                        "reason": "checksum_not_published",
+                    })
+                    continue
+                digest_parts = payload.decode("utf-8").strip().split()
+                digest = digest_parts[0] if digest_parts else ""
+                if len(digest) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digest):
+                    missing.append({
+                        "symbol": symbol, "interval": interval, "url": url,
+                        "reason": "invalid_checksum_sidecar",
+                    })
+            except Exception as exc:
+                missing.append({
+                    "symbol": symbol, "interval": interval, "url": url,
+                    "reason": f"probe_error:{type(exc).__name__}:{exc}",
+                })
+    return missing
 
 
 def _normalize_timestamp(value: str) -> int:
