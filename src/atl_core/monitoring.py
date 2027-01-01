@@ -50,6 +50,7 @@ class OperationalSummary:
     recovery_required_task_count: int
     stale_running_run_ids: tuple[str, ...]
     average_duration_seconds: float
+    stale_worker_instance_ids: tuple[str, ...]
 
 
 class PhoneNotificationSink(Protocol):
@@ -398,10 +399,12 @@ class WorkflowMonitor:
         outbox: PhoneNotificationOutbox,
         *,
         clock: Callable[[], datetime] | None = None,
+        worker_heartbeats: WorkerHeartbeatRegistry | None = None,
     ) -> None:
         self.ledger = ledger
         self.outbox = outbox
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.worker_heartbeats = worker_heartbeats
 
     def snapshot(self, run_id: str) -> RunHealthSnapshot:
         run = self.ledger.get_run(run_id)
@@ -453,7 +456,18 @@ class WorkflowMonitor:
             if (now - _parse(run.updated_at_utc)).total_seconds() >= older_than_seconds
         )
 
-    def summary(self, *, limit: int = 100, stale_after_seconds: float = 300) -> OperationalSummary:
+    def stale_worker_instances(self, *, older_than_seconds: float = 60) -> tuple[str, ...]:
+        if self.worker_heartbeats is None:
+            return ()
+        return tuple(
+            f"{item['worker_id']}/{item['instance_id']}"
+            for item in self.worker_heartbeats.stale_instances(older_than_seconds=older_than_seconds)
+        )
+
+    def summary(
+        self, *, limit: int = 100, stale_after_seconds: float = 300,
+        stale_worker_after_seconds: float = 60,
+    ) -> OperationalSummary:
         runs = self.ledger.list_runs(limit=limit)
         status_counts: dict[str, int] = {}
         task_counts: dict[str, int] = {}
@@ -476,6 +490,9 @@ class WorkflowMonitor:
             failed_task_count=failed, recovery_required_task_count=recovery,
             stale_running_run_ids=self.stale_runs(older_than_seconds=stale_after_seconds),
             average_duration_seconds=average,
+            stale_worker_instance_ids=self.stale_worker_instances(
+                older_than_seconds=stale_worker_after_seconds
+            ),
         )
 
     def enqueue_phone_alerts(
@@ -483,6 +500,21 @@ class WorkflowMonitor:
     ) -> tuple[str, ...]:
         created = []
         stale_ids = set(self.stale_runs(older_than_seconds=stale_after_seconds))
+        stale_workers = (
+            self.worker_heartbeats.stale_instances(older_than_seconds=stale_after_seconds)
+            if self.worker_heartbeats is not None else []
+        )
+        for worker in stale_workers:
+            worker_ref = f"{worker['worker_id']}/{worker['instance_id']}"
+            created.append(self.outbox.enqueue(
+                dedupe_key=f"worker-stale:{worker_ref}:{worker['last_seen_at_utc']}",
+                run_id=f"worker:{worker_ref}", severity="CRITICAL",
+                title="AI Trading Lab worker heartbeat missing",
+                body=(
+                    f"worker={worker['worker_id']} | instance={worker['instance_id']} | "
+                    f"last_seen={worker['last_seen_at_utc']} | age_seconds={int(worker['age_seconds'])}"
+                ),
+            ))
         for run in self.ledger.list_runs(limit=limit):
             snapshot = self.snapshot(run.run_id)
             lease_problem = snapshot.expired_lease_count > 0 or snapshot.abandoned_lease_count > 0
