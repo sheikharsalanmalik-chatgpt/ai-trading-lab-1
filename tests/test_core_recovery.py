@@ -110,3 +110,43 @@ def test_recovery_resumes_never_started_tasks_and_rebuilds_dependency_inputs():
     assert report.status is WorkflowStatus.COMPLETED
     assert report.resumed_steps == ("first", "second")
     assert calls == [5]
+
+def test_repeated_recovery_tracks_latest_submission_by_stable_step_id():
+    calls = []
+    def handler(payload, key):
+        calls.append(key)
+        return {"done": True}
+
+    ledger, runtime = make_runtime([
+        WorkerRegistration("research", "work", ActionClass.RESEARCH, handler, replay_safe=True)
+    ])
+    workflow = ExecutableWorkflow("repeat-recovery", "1.0", (
+        ExecutableStep("one", "research", "work"),
+    ))
+    run_id = start_run(ledger, workflow)
+    payload = {"inputs": {}, "dependency_results": {}}
+    original = runtime.submit(
+        run_id=run_id, engine_id="research", operation="work",
+        idempotency_key="orchestrator:repeat-recovery:one",
+        input_payload=payload, workflow_step_id="one",
+    )
+    runtime.record_cancelled(original, "simulated cancellation before first start")
+    ledger.transition(run_id, WorkflowStatus.RECOVERY_REQUIRED, idempotency_key="recovery-required")
+
+    recovery_task = runtime.submit(
+        run_id=run_id, engine_id="research", operation="work",
+        idempotency_key="orchestrator:repeat-recovery:one:recovery:previous",
+        input_payload=payload, workflow_step_id="one",
+    )
+    runtime.prepare(recovery_task, payload)  # Simulate interruption during a previous recovery attempt.
+
+    controller = RecoveryController(runtime)
+    inspection = controller.inspect_run(workflow, run_id)
+    assert inspection[0].task_id == recovery_task.task_id
+    assert inspection[0].action is RecoveryAction.SAFE_TO_REPLAY
+
+    report = controller.recover(workflow, run_id, auto_resume=True)
+    assert report.status is WorkflowStatus.COMPLETED
+    submitted = [event for event in ledger.events(run_id) if event["event_type"] == "task.submitted"]
+    assert len(submitted) == 2
+    assert calls == [recovery_task.idempotency_key]
