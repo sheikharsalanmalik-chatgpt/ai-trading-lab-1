@@ -16,7 +16,7 @@ import sys
 
 from atl_replay.ingestion import FROZEN_COHORT
 from atl_replay.execution import FAMILIES
-from atl_replay.vision import BASE_URL, download_archive_bytes, ingest_vision_cohort
+from atl_replay.vision import check_daily_archive_sidecars, download_archive_bytes, ingest_vision_cohort
 from atl_replay.replay import run_cohort_replay
 from atl_replay.portfolio_report import add_portfolio_arguments, portfolio_policy_from_args, build_portfolio_report
 from atl_replay.quality import MarketQualityPolicy, load_quality_evidence
@@ -102,29 +102,19 @@ def summarize(events):
 
 
 
-def check_final_daily_archives(*, archive_fetcher=download_archive_bytes):
-    """Check required final-day archive sidecars without downloading candle ZIPs.
-
-    Availability is tested for every frozen symbol and both replay intervals.
-    The full ingestion later downloads each archive and verifies its SHA-256.
-    """
+def check_final_daily_archives(
+    *, archive_fetcher=download_archive_bytes, request_spacing_seconds: float = 0.2
+):
+    """Check all 54 final-day checksum sidecars; do not download candle ZIPs."""
     final_day = datetime.fromtimestamp((ms(HISTORY_END) - 1) / 1000, UTC).date()
-    missing = []
-    for symbol in FROZEN_COHORT:
-        for interval in ("1h", "4h"):
-            filename = f"{symbol}-{interval}-{final_day:%Y-%m-%d}.zip"
-            url = f"{BASE_URL}/daily/klines/{symbol}/{interval}/{filename}.CHECKSUM"
-            try:
-                payload = archive_fetcher(url)
-                if payload is None:
-                    missing.append({"symbol": symbol, "interval": interval, "url": url, "reason": "checksum_not_published"})
-                    continue
-                digest = payload.decode("utf-8").strip().split()[0]
-                if len(digest) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digest):
-                    missing.append({"symbol": symbol, "interval": interval, "url": url, "reason": "invalid_checksum_sidecar"})
-            except Exception as exc:
-                missing.append({"symbol": symbol, "interval": interval, "url": url, "reason": f"probe_error:{type(exc).__name__}:{exc}"})
-    return missing
+    return check_daily_archive_sidecars(
+        final_day,
+        symbols=FROZEN_COHORT,
+        intervals=("1h", "4h"),
+        archive_fetcher=archive_fetcher,
+        request_spacing_seconds=request_spacing_seconds,
+    )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
