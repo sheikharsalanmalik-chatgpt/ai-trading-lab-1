@@ -190,7 +190,11 @@ class ControlledRuntime:
         if completed:
             raise RuntimeError("task is already completed")
         started_events = [event for event, _ in events if event["event_type"] == "task.started"]
-        attempt = len(started_events) + 1
+        prior_attempts = []
+        for event, event_payload in events:
+            if event["event_type"] in ("task.started", "task.failed", "task.recovery_required", "task.replay_authorized"):
+                prior_attempts.append(event_payload.get("attempt", 1))
+        attempt = max(prior_attempts, default=0) + 1
         if started_events:
             if not allow_replay:
                 self.record_recovery_required(
