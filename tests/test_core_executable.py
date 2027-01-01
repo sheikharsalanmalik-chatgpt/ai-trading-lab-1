@@ -42,6 +42,9 @@ def test_sequential_workflow_passes_dependency_results_and_completes():
     assert report.status is WorkflowStatus.COMPLETED
     assert report.results["second"] == {"combined": 10}
     assert ledger.get_run(report.run_id).status is WorkflowStatus.COMPLETED
+    event_types = [event["event_type"] for event in ledger.events(report.run_id)]
+    assert event_types.count("task.lease_acquired") == 2
+    assert event_types.count("task.lease_released") == 2
 
 
 def test_independent_steps_run_in_parallel_with_a_bounded_worker_count():
@@ -157,7 +160,12 @@ def test_step_timeout_requires_recovery_and_is_not_automatically_replayed():
     assert report.status is WorkflowStatus.RECOVERY_REQUIRED
     assert report.task_states["slow"] == "RECOVERY_REQUIRED"
     assert finished.wait(1)
+    event_types = [event["event_type"] for event in ledger.events(report.run_id)]
+    assert "task.lease_abandoned" in event_types
     assert len(calls) == 1
+    event_types = [event["event_type"] for event in ledger.events(report.run_id)]
+    assert "task.lease_acquired" in event_types
+    assert "task.lease_expired" in event_types
     assert build_run_report(ledger, report.run_id).task_states["RECOVERY_REQUIRED"] == 1
 
 
