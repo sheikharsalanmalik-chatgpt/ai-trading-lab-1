@@ -31,3 +31,33 @@ This increment is stacked on Lab Core foundation v0.1. It is a local reference/c
 ## Versioning
 
 New branch: lab-core/six-layer-sequence-v0.1, stacked on lab-core/foundation-v0.1. Keep PR #5 and PR #6 unmerged until explicit user review. Existing source specifications and Stage 5 experiment artifacts are not edited.
+
+
+## Technical review clarification — 2 Jan 2027
+
+The reference stores use SQLite, but their constructors default to `:memory:`. They persist across process restarts only when the caller explicitly supplies a file-backed database path. No production or multi-worker database has been selected.
+
+Source and freshness-profile updates use optimistic version numbers but overwrite the current row; they do not yet preserve a queryable historical version archive or rollback history. This must be addressed in the persistence/governance hardening step before production use.
+
+The evidence `content_hash` is computed from the canonical serialized `QualityEvidence` descriptor. It is not a hash of the underlying raw market-data payload or an independently verified source file. Reports must not present it as proof of raw-data integrity.
+
+Approval records are append-only within the selected SQLite database, but approver identity is caller-supplied and unauthenticated. The default in-memory store is not durable across process restarts.
+
+## Step 1 technical review fixes — 2 Jan 2027
+
+Review identified and corrected two fail-closed defects:
+
+- Unknown source cost status, and inconsistent PAID access mode paired with a non-PAID cost status, could pass the source-use gate. Both are now rejected; only explicitly FREE/USAGE_LIMITED_FREE sources or explicitly cost-approved PAID sources pass.
+- The controlled runtime accepted a caller-constructed Task object without proving it matched a durable task-submission event. Execution now requires the deterministic task ID and an exact matching `task.submitted` ledger record, including engine, operation, action, state and idempotency key.
+
+Regression coverage was added for both defects. GitHub Actions PR validation run [53190407294](https://github.com/sheikharsalanmalik-chatgpt/ai-trading-lab-1/actions/runs/53190407294) completed successfully: **113 tests passed**, followed by a successful Stage 5 CLI help smoke check.
+
+## Remaining planned implementation gates
+
+- Step 2: durable shared message delivery, acknowledgement, retries, dead-letter handling and consumer progress are not implemented by the envelope contract.
+- Step 3: DAG validation is not executable orchestration; worker scheduling, bounded parallelism, leases, timeout and cancellation remain open.
+- Step 4: file-backed/shared persistence, historical version retention, authenticated approval identity and scoped permission enforcement remain open.
+- Step 5: supervised recovery, safe retry policy, operational monitoring and phone notification delivery remain open.
+- Step 6: full synthetic end-to-end integration and failure-injection validation remain open.
+
+These are explicit scope gaps for the following steps, not production capabilities. PRs #5 and #6 remain draft, open and unmerged. No Stage 5 experiment rules, scanner behavior, external provider activation or trading permissions were changed.
