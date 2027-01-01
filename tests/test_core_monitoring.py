@@ -147,3 +147,38 @@ def test_manual_review_is_reported_as_outstanding_recovery_work(tmp_path):
     assert summary.recovery_required_task_count == 1
     outbox.close()
     ledger.close()
+
+def test_worker_heartbeat_registry_detects_stale_instances_and_alerts_phone_only(tmp_path):
+    from atl_core.monitoring import WorkerHeartbeatRegistry
+    path = str(tmp_path / "worker-heartbeats.sqlite")
+    now = datetime.now(timezone.utc)
+    clock = FakeClock(now)
+    ledger = WorkflowLedger(path)
+    outbox = PhoneNotificationOutbox(path, clock=clock)
+    heartbeats = WorkerHeartbeatRegistry(path, clock=clock)
+    monitor = WorkflowMonitor(ledger, outbox, clock=clock, worker_heartbeats=heartbeats)
+
+    heartbeats.heartbeat("research-worker", "instance-7", metadata={"host": "local"})
+    assert monitor.stale_worker_instances(older_than_seconds=60) == ()
+    clock.set(now + timedelta(minutes=3))
+    stale = heartbeats.stale_instances(older_than_seconds=60)
+    assert len(stale) == 1
+    assert stale[0]["worker_id"] == "research-worker"
+    assert monitor.stale_worker_instances(older_than_seconds=60) == ("research-worker/instance-7",)
+    summary = monitor.summary(stale_worker_after_seconds=60)
+    assert summary.stale_worker_instance_ids == ("research-worker/instance-7",)
+
+    notification_ids = monitor.enqueue_phone_alerts(stale_after_seconds=60)
+    assert len(notification_ids) == 1
+    notification = outbox.get(notification_ids[0])
+    assert notification["channel"] == "PHONE"
+    assert notification["severity"] == "CRITICAL"
+    assert "instance-7" in notification["body"]
+
+    heartbeats.heartbeat("research-worker", "instance-7", metadata={"host": "local"})
+    assert monitor.stale_worker_instances(older_than_seconds=60) == ()
+    heartbeats.mark_stopped("research-worker", "instance-7", reason="clean shutdown")
+    assert heartbeats.list_instances()[0]["status"] == "STOPPED"
+    heartbeats.close()
+    outbox.close()
+    ledger.close()
