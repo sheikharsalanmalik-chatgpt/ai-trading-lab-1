@@ -54,7 +54,7 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     bus.subscribe("reporting-consumer", record_types=("workflow_step_result",))
     workflow = ExecutableWorkflow("synthetic-research-flow", "1.0", (
         ExecutableStep("research", "market-research", "summarize", payload={"topic": "synthetic"}),
-        ExecutableStep("risk", "risk-review", "check", depends_on=("research",)),
+        ExecutableStep("risk", "risk-review", "check", depends_on=("research",), action=ActionClass.SIMULATION),
     ))
 
     coordinator = WorkflowHandoffCoordinator(WorkflowOrchestrator(runtime, max_workers=2), bus)
