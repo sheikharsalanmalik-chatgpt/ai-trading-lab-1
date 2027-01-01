@@ -4,6 +4,8 @@ from .auth import HMACIdentityVerifier, IdentityVerifier, VerifiedPrincipal
 from .contracts import HandoffEnvelope, canonical_json
 from .executable import CancellationToken, ExecutableStep, ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
 from .governance import Approval, ApprovalStore, approval_scope
+from .monitoring import OperationalSummary, PhoneNotificationOutbox, PhoneNotificationSink, RunHealthSnapshot, WorkflowMonitor
+from .recovery import RecoveryAction, RecoveryController, RecoveryDecision, RecoveryReport
 from .messaging import Delivery, DeliveryStatus, MessageBus, MessageConflict
 from .identity import CanonicalEntity, EntityType, ExternalIdentifier, IdentityConfidence, InstrumentIdentity, wallet_identifier_key
 from .observability import RuntimeReport, build_run_report
@@ -18,6 +20,8 @@ from .workflow import WorkflowLedger, WorkflowRun, WorkflowStatus
 __all__ = [
     "AccessMode", "ActionClass", "AdapterGateway", "AdapterRegistration", "Approval",
     "HMACIdentityVerifier", "IdentityVerifier", "VerifiedPrincipal", "approval_scope",
+    "OperationalSummary", "PhoneNotificationOutbox", "PhoneNotificationSink", "RunHealthSnapshot",
+    "WorkflowMonitor", "RecoveryAction", "RecoveryController", "RecoveryDecision", "RecoveryReport",
     "ApprovalStore", "AuthorizationPolicy", "CancellationToken", "CanonicalEntity", "ControlledRuntime",
     "ExecutableStep", "ExecutableWorkflow",
     "CostStatus", "EngineAdapter", "EntityType", "ExternalIdentifier", "FreshnessProfile",
