@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 import json
+import math
 from typing import Protocol, Callable
 from uuid import uuid4
 
@@ -296,8 +297,13 @@ class WorkflowMonitor:
         )
 
     def stale_runs(self, *, older_than_seconds: float = 300) -> tuple[str, ...]:
-        if older_than_seconds <= 0:
-            raise ValueError("older_than_seconds must be positive")
+        if (
+            not isinstance(older_than_seconds, (int, float))
+            or isinstance(older_than_seconds, bool)
+            or not math.isfinite(float(older_than_seconds))
+            or older_than_seconds <= 0
+        ):
+            raise ValueError("older_than_seconds must be a finite positive number")
         now = _utc(self.clock())
         return tuple(
             run.run_id for run in self.ledger.list_runs(status=WorkflowStatus.RUNNING, limit=1000)
@@ -326,23 +332,28 @@ class WorkflowMonitor:
             average_duration_seconds=average,
         )
 
-    def enqueue_phone_alerts(self, *, limit: int = 100) -> tuple[str, ...]:
+    def enqueue_phone_alerts(
+        self, *, limit: int = 100, stale_after_seconds: float = 300
+    ) -> tuple[str, ...]:
         created = []
+        stale_ids = set(self.stale_runs(older_than_seconds=stale_after_seconds))
         for run in self.ledger.list_runs(limit=limit):
             snapshot = self.snapshot(run.run_id)
             lease_problem = snapshot.expired_lease_count > 0 or snapshot.abandoned_lease_count > 0
-            if snapshot.status not in ("FAILED", "PARTIAL", "RECOVERY_REQUIRED") and not lease_problem:
+            stale = run.run_id in stale_ids
+            if snapshot.status not in ("FAILED", "PARTIAL", "RECOVERY_REQUIRED") and not lease_problem and not stale:
                 continue
             severity = (
                 "CRITICAL" if snapshot.status == "RECOVERY_REQUIRED" or lease_problem
-                else "ERROR" if snapshot.status == "FAILED" else "WARNING"
+                else "ERROR" if snapshot.status == "FAILED"
+                else "WARNING"
             )
             title = "AI Trading Lab workflow needs attention"
             body = (
                 f"{snapshot.workflow_name} | run={snapshot.run_id} | status={snapshot.status} | "
                 f"failed_tasks={snapshot.task_state_counts.get('FAILED',0)} | "
                 f"recovery_required={len(snapshot.recovery_required_task_ids)} | "
-                f"expired_leases={snapshot.expired_lease_count} | abandoned_leases={snapshot.abandoned_lease_count}"
+                f"expired_leases={snapshot.expired_lease_count} | abandoned_leases={snapshot.abandoned_lease_count} | stale_running={stale}"
             )
             latest_event_id = self.ledger.events(run.run_id)[-1]["event_id"]
             notification_id = self.outbox.enqueue(
