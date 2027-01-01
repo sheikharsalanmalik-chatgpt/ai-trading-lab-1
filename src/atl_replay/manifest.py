@@ -30,6 +30,8 @@ class DatasetManifest:
     leading_missing_candles: int = 0
     trailing_missing_candles: int = 0
     source_artifact_hashes: tuple[tuple[str, str], ...] = ()
+    duplicate_rows_removed: int = 0
+    duplicate_open_time_details: tuple[dict, ...] = ()
 
 
 def build_manifest(
@@ -43,6 +45,8 @@ def build_manifest(
     requested_start_time_ms: int | None = None,
     requested_end_time_ms: int | None = None,
     source_artifact_hashes: Sequence[tuple[str, str]] = (),
+    duplicate_rows_removed: int = 0,
+    duplicate_open_time_details: Sequence[dict] = (),
 ) -> DatasetManifest:
     if not all((symbol, interval, source, retrieved_at_utc)):
         raise ValueError("symbol, interval, source and retrieved_at_utc are required")
@@ -60,7 +64,7 @@ def build_manifest(
         trailing_missing = max(0, (expected_last - candles[-1].open_time) // interval_ms)
     content_hash = dataset_sha256(candles)
     payload = {
-        "schema_version": "1",
+        "schema_version": "1.1",
         "replay_version": "0.2",
         "symbol": symbol,
         "interval": interval,
@@ -78,6 +82,8 @@ def build_manifest(
         "leading_missing_candles": leading_missing,
         "trailing_missing_candles": trailing_missing,
         "source_artifact_hashes": tuple(sorted(source_artifact_hashes)),
+        "duplicate_rows_removed": duplicate_rows_removed,
+        "duplicate_open_time_details": tuple(duplicate_open_time_details),
     }
     manifest_hash = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
