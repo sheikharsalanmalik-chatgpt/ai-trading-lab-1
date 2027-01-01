@@ -323,7 +323,10 @@ class WorkflowMonitor:
             for state, count in snap.task_state_counts.items():
                 task_counts[state] = task_counts.get(state, 0) + count
             failed += snap.task_state_counts.get("FAILED", 0)
-            recovery += snap.task_state_counts.get("RECOVERY_REQUIRED", 0)
+            recovery += (
+                snap.task_state_counts.get("RECOVERY_REQUIRED", 0)
+                + snap.task_state_counts.get("MANUAL_REVIEW", 0)
+            )
         average = sum(durations) / len(durations) if durations else 0.0
         return OperationalSummary(
             run_count=len(runs), status_counts=status_counts, task_state_counts=task_counts,
