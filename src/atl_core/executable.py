@@ -1,0 +1,358 @@
+"""Executable DAG orchestration over the controlled local worker runtime.
+
+Worker handlers run in bounded threads. All workflow-ledger writes remain on
+the orchestrator thread. A timed-out running thread cannot be force-killed;
+it is marked RECOVERY_REQUIRED and is never automatically replayed.
+"""
+from __future__ import annotations
+
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from threading import Event
+import time
+from typing import Any
+
+from .orchestration import WorkflowPlan, WorkflowStep, topological_order
+from .policy import ActionClass
+from .runtime import ControlledRuntime, Task, TaskState
+from .workflow import WorkflowStatus
+
+
+@dataclass(frozen=True)
+class ExecutableStep:
+    step_id: str
+    engine_id: str
+    operation: str
+    depends_on: tuple[str, ...] = ()
+    payload: dict[str, Any] = field(default_factory=dict)
+    action: ActionClass = ActionClass.RESEARCH
+    timeout_seconds: float | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("step_id", "engine_id", "operation"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} is required")
+        if not isinstance(self.depends_on, tuple) or any(not isinstance(x, str) or not x for x in self.depends_on):
+            raise ValueError("depends_on must be a tuple of non-empty step IDs")
+        if not isinstance(self.payload, dict):
+            raise ValueError("step payload must be an object")
+        if not isinstance(self.action, ActionClass):
+            raise ValueError("action must be an ActionClass")
+        if self.timeout_seconds is not None and (
+            not isinstance(self.timeout_seconds, (int, float))
+            or isinstance(self.timeout_seconds, bool)
+            or self.timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be positive when supplied")
+
+
+@dataclass(frozen=True)
+class ExecutableWorkflow:
+    workflow_id: str
+    version: str
+    steps: tuple[ExecutableStep, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.workflow_id, str) or not self.workflow_id.strip():
+            raise ValueError("workflow_id is required")
+        if not isinstance(self.version, str) or not self.version.strip():
+            raise ValueError("workflow version is required")
+        if not isinstance(self.steps, tuple) or any(not isinstance(x, ExecutableStep) for x in self.steps):
+            raise ValueError("steps must be a tuple of ExecutableStep records")
+
+
+class CancellationToken:
+    """Thread-safe cooperative cancellation request."""
+
+    def __init__(self) -> None:
+        self._event = Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+
+@dataclass(frozen=True)
+class WorkflowExecutionReport:
+    run_id: str
+    workflow_id: str
+    workflow_version: str
+    status: WorkflowStatus
+    task_states: dict[str, str]
+    results: dict[str, dict[str, Any]]
+    started_at_utc: str
+    finished_at_utc: str
+    elapsed_seconds: float
+
+
+@dataclass(frozen=True)
+class _RunningTask:
+    step: ExecutableStep
+    task: Task
+    prepared: Any
+    started_monotonic: float
+    deadline_monotonic: float | None
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+class WorkflowOrchestrator:
+    """Runs validated DAGs with bounded parallelism and fail-closed recovery."""
+
+    def __init__(self, runtime: ControlledRuntime, *, max_workers: int = 4) -> None:
+        if not isinstance(max_workers, int) or isinstance(max_workers, bool) or max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
+        self.runtime = runtime
+        self.max_workers = max_workers
+        self.ledger = runtime.ledger
+
+    def execute(
+        self,
+        workflow: ExecutableWorkflow,
+        *,
+        run_id: str | None = None,
+        timeout_seconds: float | None = None,
+        cancellation: CancellationToken | None = None,
+    ) -> WorkflowExecutionReport:
+        if not isinstance(workflow, ExecutableWorkflow):
+            raise TypeError("workflow must be an ExecutableWorkflow")
+        if timeout_seconds is not None and (
+            not isinstance(timeout_seconds, (int, float))
+            or isinstance(timeout_seconds, bool)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be positive when supplied")
+
+        plan = WorkflowPlan(
+            workflow.workflow_id,
+            workflow.version,
+            tuple(WorkflowStep(step.step_id, step.engine_id, step.depends_on) for step in workflow.steps),
+        )
+        order = topological_order(plan)
+        steps = {step.step_id: step for step in workflow.steps}
+
+        if run_id is None:
+            run = self.ledger.create_run(f"{workflow.workflow_id}@{workflow.version}")
+            run_id = run.run_id
+        else:
+            try:
+                run = self.ledger.get_run(run_id)
+            except KeyError:
+                run = self.ledger.create_run(f"{workflow.workflow_id}@{workflow.version}", run_id=run_id)
+            if run.status is not WorkflowStatus.QUEUED:
+                raise ValueError("orchestrator only starts a new QUEUED workflow run")
+            if run.workflow_name != f"{workflow.workflow_id}@{workflow.version}":
+                raise ValueError("run_id belongs to a different workflow definition")
+
+        self.ledger.transition(run_id, WorkflowStatus.RUNNING, idempotency_key="orchestrator:started")
+        started_at = _utc_now()
+        started_monotonic = time.monotonic()
+        global_deadline = started_monotonic + timeout_seconds if timeout_seconds is not None else None
+
+        pending = set(order)
+        states: dict[str, str] = {}
+        results: dict[str, dict[str, Any]] = {}
+        running: dict[Future, _RunningTask] = {}
+        cancelled = False
+        executor = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="atl-worker")
+        detached_workers = False
+
+        def submit_and_cancel(step: ExecutableStep, reason: str) -> None:
+            task = self.runtime.submit(
+                run_id=run_id,
+                engine_id=step.engine_id,
+                operation=step.operation,
+                idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
+                action=step.action,
+            )
+            self.runtime.record_cancelled(task, reason)
+            states[step.step_id] = "CANCELLED"
+
+        def stop_running(reason: str) -> None:
+            nonlocal detached_workers
+            for future, item in list(running.items()):
+                if future.cancel():
+                    self.runtime.record_cancelled(item.task, reason)
+                    states[item.step.step_id] = "CANCELLED"
+                else:
+                    self.runtime.record_recovery_required(item.task, reason)
+                    states[item.step.step_id] = "RECOVERY_REQUIRED"
+                    detached_workers = True
+                del running[future]
+
+        try:
+            while pending or running:
+                if cancellation is not None and cancellation.is_cancelled:
+                    cancelled = True
+                    for step_id in sorted(pending, key=order.index):
+                        submit_and_cancel(steps[step_id], "workflow cancellation requested before task start")
+                    pending.clear()
+                    stop_running("workflow cancellation requested while task was running")
+                    break
+
+                if global_deadline is not None and time.monotonic() >= global_deadline:
+                    for step_id in sorted(pending, key=order.index):
+                        submit_and_cancel(steps[step_id], "workflow timeout before task start")
+                    pending.clear()
+                    stop_running("workflow timeout; active worker could not be forcefully terminated")
+                    break
+
+                # Do not schedule descendants of failed, blocked, cancelled or interrupted tasks.
+                for step_id in sorted(tuple(pending), key=order.index):
+                    step = steps[step_id]
+                    dependency_states = [states.get(dep) for dep in step.depends_on]
+                    if any(state in ("FAILED", "BLOCKED", "CANCELLED", "RECOVERY_REQUIRED", "SKIPPED")
+                           for state in dependency_states):
+                        task = self.runtime.submit(
+                            run_id=run_id,
+                            engine_id=step.engine_id,
+                            operation=step.operation,
+                            idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
+                            action=step.action,
+                        )
+                        self.ledger.append_event(run_id, "task.skipped",
+                            {"task_id": task.task_id, "reason": "dependency_not_completed"},
+                            idempotency_key=task.idempotency_key + ":skipped")
+                        states[step_id] = "SKIPPED"
+                        pending.remove(step_id)
+
+                # Schedule every currently-ready step until the worker bound is reached.
+                scheduled = True
+                while scheduled and len(running) < self.max_workers:
+                    scheduled = False
+                    for step_id in order:
+                        if step_id not in pending:
+                            continue
+                        step = steps[step_id]
+                        if not all(states.get(dep) == "COMPLETED" for dep in step.depends_on):
+                            continue
+                        task = self.runtime.submit(
+                            run_id=run_id,
+                            engine_id=step.engine_id,
+                            operation=step.operation,
+                            idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
+                            action=step.action,
+                        )
+                        pending.remove(step_id)
+                        if task.state is TaskState.BLOCKED:
+                            states[step_id] = "BLOCKED"
+                            scheduled = True
+                            break
+                        payload = {
+                            "inputs": step.payload,
+                            "dependency_results": {dep: results[dep] for dep in step.depends_on},
+                        }
+                        try:
+                            prepared = self.runtime.prepare(task, payload)
+                        except Exception as exc:
+                            self.runtime.record_failed(task, exc)
+                            states[step_id] = "FAILED"
+                            scheduled = True
+                            break
+                        now = time.monotonic()
+                        task_deadline = now + step.timeout_seconds if step.timeout_seconds is not None else None
+                        future = executor.submit(self.runtime.invoke_prepared, prepared)
+                        running[future] = _RunningTask(step, task, prepared, now, task_deadline)
+                        scheduled = True
+                        if len(running) >= self.max_workers:
+                            break
+
+                if not pending and not running:
+                    break
+
+                if not running:
+                    # The DAG is acyclic, so this is a defensive fail-closed guard.
+                    for step_id in sorted(tuple(pending), key=order.index):
+                        task = self.runtime.submit(
+                            run_id=run_id,
+                            engine_id=steps[step_id].engine_id,
+                            operation=steps[step_id].operation,
+                            idempotency_key=f"orchestrator:{workflow.workflow_id}:{step_id}",
+                            action=steps[step_id].action,
+                        )
+                        self.ledger.append_event(run_id, "task.skipped",
+                            {"task_id": task.task_id, "reason": "no_runnable_dependency_path"},
+                            idempotency_key=task.idempotency_key + ":skipped")
+                        states[step_id] = "SKIPPED"
+                        pending.remove(step_id)
+                    continue
+
+                now = time.monotonic()
+                deadlines = [item.deadline_monotonic for item in running.values()
+                             if item.deadline_monotonic is not None]
+                if global_deadline is not None:
+                    deadlines.append(global_deadline)
+                next_deadline = min(deadlines) if deadlines else None
+                wait_seconds = 0.25 if next_deadline is None else max(0.0, min(0.25, next_deadline - now))
+                done, _ = wait(tuple(running), timeout=wait_seconds, return_when=FIRST_COMPLETED)
+
+                for future in done:
+                    item = running.pop(future)
+                    try:
+                        result = future.result()
+                    except Exception as exc:
+                        self.runtime.record_failed(item.task, exc)
+                        states[item.step.step_id] = "FAILED"
+                    else:
+                        self.runtime.record_completed(item.prepared, result)
+                        results[item.step.step_id] = result
+                        states[item.step.step_id] = "COMPLETED"
+
+                # Per-step timeout. A running Python thread cannot be killed safely.
+                now = time.monotonic()
+                for future, item in list(running.items()):
+                    timed_out = (
+                        item.deadline_monotonic is not None
+                        and now >= item.deadline_monotonic
+                    )
+                    if timed_out and not future.done():
+                        if future.cancel():
+                            self.runtime.record_cancelled(item.task, "step timeout before worker began")
+                            states[item.step.step_id] = "CANCELLED"
+                        else:
+                            self.runtime.record_recovery_required(
+                                item.task, "step timeout; worker thread may still be running; automatic replay withheld"
+                            )
+                            states[item.step.step_id] = "RECOVERY_REQUIRED"
+                            detached_workers = True
+                        del running[future]
+
+        finally:
+            executor.shutdown(wait=not detached_workers, cancel_futures=True)
+
+        if any(value == "RECOVERY_REQUIRED" for value in states.values()):
+            final_status = WorkflowStatus.RECOVERY_REQUIRED
+        elif cancelled or any(value == "CANCELLED" for value in states.values()):
+            final_status = WorkflowStatus.CANCELLED
+        elif any(value == "FAILED" for value in states.values()):
+            final_status = WorkflowStatus.PARTIAL if results else WorkflowStatus.FAILED
+        elif any(value in ("BLOCKED", "SKIPPED") for value in states.values()):
+            final_status = WorkflowStatus.PARTIAL
+        else:
+            final_status = WorkflowStatus.COMPLETED
+
+        self.ledger.transition(
+            run_id,
+            final_status,
+            idempotency_key="orchestrator:finished",
+            reason=f"completed_steps={len(results)}; task_states={states}",
+        )
+        finished_at = _utc_now()
+        return WorkflowExecutionReport(
+            run_id=run_id,
+            workflow_id=workflow.workflow_id,
+            workflow_version=workflow.version,
+            status=final_status,
+            task_states=dict(states),
+            results=dict(results),
+            started_at_utc=started_at,
+            finished_at_utc=finished_at,
+            elapsed_seconds=time.monotonic() - started_monotonic,
+        )
