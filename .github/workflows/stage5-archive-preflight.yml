@@ -8,6 +8,12 @@ on:
         required: true
         type: string
         default: "2026-12-31"
+  push:
+    branches:
+      - main
+    paths:
+      - "src/atl_replay/ingestion.py"
+      - ".github/workflows/stage5-archive-preflight.yml"
 
 permissions:
   contents: read
@@ -31,11 +37,11 @@ jobs:
       - name: Check checksum sidecars only
         run: |
           python scripts/preflight_stage5_archives.py \
-            --final-day "${{ inputs.final_day }}" \
+            --final-day "${{ inputs.final_day || '2026-12-31' }}" \
             --request-spacing-seconds 0.2 \
             --output /tmp/stage5_archive_preflight.json
 
-      - name: Confirm no candle data was downloaded
+      - name: Enforce complete archive availability and no data ingestion
         run: |
           python - <<'PY'
           import json
@@ -44,5 +50,17 @@ jobs:
           assert report["candle_archives_downloaded"] is False
           assert report["market_data_ingested"] is False
           assert report["replay_executed"] is False
-          print("Checksum-only preflight complete; no candle archives downloaded.")
+          print(json.dumps({
+              "status": report["status"],
+              "sidecars_expected": report["sidecars_expected"],
+              "sidecars_available_and_valid": report["sidecars_available_and_valid"],
+              "sidecars_missing_or_invalid": report["sidecars_missing_or_invalid"],
+              "missing_or_invalid": report["missing_or_invalid"],
+              "candle_archives_downloaded": report["candle_archives_downloaded"],
+              "market_data_ingested": report["market_data_ingested"],
+              "replay_executed": report["replay_executed"],
+          }, sort_keys=True))
+          if report["sidecars_available_and_valid"] != report["sidecars_expected"]:
+              raise SystemExit("BLOCKED: not all required Binance Vision checksum sidecars are valid")
+          print("All required checksum sidecars are valid. This remains a checksum-only preflight.")
           PY
