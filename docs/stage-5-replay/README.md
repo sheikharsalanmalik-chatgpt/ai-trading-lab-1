@@ -2,14 +2,17 @@
 
 Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29 Dec 2026** and the immutable **Five Crypto Strategy Families — Executable Rules v1.0**.
 
-## Current status — 31 Dec 2026
+## Current status — 2 Jan 2027
 
 - Contract: approved.
 - Deterministic indicators, candle validation, family signal generation and family-aware execution primitives: implemented.
 - Binance Vision monthly/daily archive ingestion with SHA-256 verification and provenance manifests: implemented; full live cohort ingestion has not yet been run.
 - Event-level ledger, symbol replay and cohort orchestration across configured horizons/cost scenarios: implemented; full 27-symbol execution has not yet been run.
-- Manual OOS replay runner and GitHub Actions workflow: merged to main in PR #1. The workflow requires an explicit `cloud_processing_authorized=true` dispatch acknowledgement, probes all 54 final-day checksum sidecars before ingestion, prefers completed monthly archives for elapsed months, and no longer uploads replay reports or event ledgers as retained workflow artifacts. It writes compact outputs only to its execution directory.
-- GitHub Actions: post-merge main run 52823646338 passed **63 tests** and smoke-checked the OOS runner CLI. The new rolling walk-forward executor and runner are being added on a separate feature branch; their CI verification is pending.
+- Manual OOS replay runner and GitHub Actions workflow: merged to main in PR #1. The full run requires an explicit `cloud_processing_authorized=true` dispatch acknowledgement, probes all 54 final-day checksum sidecars before ingestion, prefers completed monthly archives for elapsed months, and does not upload replay reports/event ledgers as artifacts.
+- A separate manual checksum-only preflight is now implemented on the Stage 5 portfolio branch. It checks all 54 final-day sidecars at a controlled request rate, downloads no candle ZIPs, performs no market-data ingestion and executes no replay. Trigger it from GitHub Actions > Stage 5 archive checksum preflight, selecting branch `stage-5/portfolio-risk-simulator-v0.1`.
+- Stage 5 PR CI before the latest preflight increment: PR #2 passed 72 tests, PR #3 passed 91 tests, and PR #4 passed 169 tests. The latest preflight changes have their own CI run pending.
+- Binance Vision Terms v1.1/FAQ (21 Dec 2026) permit personal non-production backtesting and own-funds trading, with processor-only restrictions for cloud/AI providers and specific conditions for aggregate publication. See `docs/stage5-data-processing-compliance-v1.1.md`.
+- Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 - Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 
 ## Verified implementation details
@@ -28,9 +31,9 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 
 ## Remaining blockers
 
-1. Retrieve and validate complete 1h/4h Binance Vision history for all 27 symbols, including sufficient indicator pre-roll and post-window exit candles. Preserve every manifest and coverage issue.
+1. Run the checksum-only preflight for all 54 final-day sidecars. If available, review the selected processor's retention, access, logs and export controls before any full archive download. Then retrieve and validate complete 1h/4h Binance Vision history for all 27 symbols, including sufficient indicator pre-roll and post-window exit candles. Preserve every manifest and coverage issue.
 2. Execute all ten family/horizon variants over the frozen OOS signal window. The last eligible synchronized signal close is 2026-12-17 08:00 UTC; its 14-day deadline is 2026-12-31 08:00 UTC. The execution rule requires the first completed 1h candle at/after that deadline, which closes at 09:00 UTC. The 4h series stops at its last completed 08:00 UTC boundary. Affected events remain pending until the required exit candle and archive are available.
-3. Confirm that the chosen processing environment satisfies the applicable Binance Vision processor conditions before any archive download. The hosted workflow is fail-closed unless its explicit cloud-processing authorization input is true; that input is an operator acknowledgement, not a legal determination. The workflow no longer retains replay artifacts.
+3. Confirm that the chosen processing environment satisfies the applicable Binance Vision processor conditions before any archive download. The hosted workflow's explicit cloud-processing authorization input is an operator acknowledgement, not a legal determination. The runner does not upload artifacts, but GitHub workflow logs are retained by platform settings and must be reviewed; a compact status summary and ledger hash are currently printed.
 4. Produce full event-level outputs and 30/40/60 bps cost sensitivity, event-matched BTC/ETH benchmarks, BTC trend and asset-volatility regime attribution, symbol contribution and cross-symbol event-cluster analysis.
 5. Reconcile event-level differences against immutable frozen aggregate records. Do not force-match or overwrite historical records.
 6. Validate and merge the walk-forward executor/runner feature branch, then retrieve the full historical cohort and execute the rolling chronological development/validation/test windows. The runner fails closed if any selected symbol/interval has missing archives, gaps or insufficient coverage; cohort history limitations must be surfaced, not concealed.
