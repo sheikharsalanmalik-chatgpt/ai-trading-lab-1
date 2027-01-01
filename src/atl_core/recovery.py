@@ -63,10 +63,20 @@ class RecoveryController:
         if run.workflow_name != f"{workflow.workflow_id}@{workflow.version}":
             raise ValueError("run_id belongs to a different workflow definition")
         events = self.ledger.events(run_id)
-        by_idempotency = {
-            event["idempotency_key"]: (event, json.loads(event["payload_json"]))
-            for event in events if event["event_type"] == "task.submitted"
-        }
+        by_step: dict[str, tuple[dict, dict]] = {}
+        for event in events:
+            if event["event_type"] != "task.submitted":
+                continue
+            submitted_payload = json.loads(event["payload_json"])
+            step_id = submitted_payload.get("workflow_step_id")
+            if step_id:
+                by_step[step_id] = (event, submitted_payload)
+            else:
+                for workflow_step in workflow.steps:
+                    expected_key = f"orchestrator:{workflow.workflow_id}:{workflow_step.step_id}"
+                    if event["idempotency_key"] == expected_key:
+                        by_step[workflow_step.step_id] = (event, submitted_payload)
+                        break
         by_task: dict[str, list[tuple[dict, dict]]] = {}
         for event in events:
             payload = json.loads(event["payload_json"])
@@ -80,7 +90,7 @@ class RecoveryController:
         for step_id in self._workflow_order(workflow):
             step = steps[step_id]
             key = f"orchestrator:{workflow.workflow_id}:{step_id}"
-            submitted = by_idempotency.get(key)
+            submitted = by_step.get(step_id)
             if submitted is None:
                 if all(dep in completed_results for dep in step.depends_on):
                     action = RecoveryAction.SAFE_TO_RESUME
@@ -192,10 +202,20 @@ class RecoveryController:
             reason="operator explicitly authorized safe recovery actions",
         )
         events = self.ledger.events(run_id)
-        by_idempotency = {
-            event["idempotency_key"]: (event, json.loads(event["payload_json"]))
-            for event in events if event["event_type"] == "task.submitted"
-        }
+        by_step: dict[str, tuple[dict, dict]] = {}
+        for event in events:
+            if event["event_type"] != "task.submitted":
+                continue
+            submitted_payload = json.loads(event["payload_json"])
+            step_id = submitted_payload.get("workflow_step_id")
+            if step_id:
+                by_step[step_id] = (event, submitted_payload)
+            else:
+                for workflow_step in workflow.steps:
+                    expected_key = f"orchestrator:{workflow.workflow_id}:{workflow_step.step_id}"
+                    if event["idempotency_key"] == expected_key:
+                        by_step[workflow_step.step_id] = (event, submitted_payload)
+                        break
         by_task: dict[str, list[tuple[dict, dict]]] = {}
         for event in events:
             payload = json.loads(event["payload_json"])
@@ -214,7 +234,7 @@ class RecoveryController:
             step = steps[step_id]
             decision = decision_by_step[step_id]
             key = f"orchestrator:{workflow.workflow_id}:{step_id}"
-            submitted = by_idempotency.get(key)
+            submitted = by_step.get(step_id)
             if submitted is not None:
                 task_id = submitted[1]["task_id"]
                 task_events = by_task.get(task_id, [])
@@ -291,6 +311,7 @@ class RecoveryController:
                     idempotency_key=task_key,
                     action=step.action,
                     input_payload=payload,
+                    workflow_step_id=step.step_id,
                 )
             else:
                 submitted_event, submitted_payload = submitted
