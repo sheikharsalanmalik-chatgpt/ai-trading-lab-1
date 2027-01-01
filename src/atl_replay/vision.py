@@ -351,6 +351,39 @@ def check_history_archive_sidecars(
     }
 
 
+def deduplicate_identical_archive_rows(source_rows: Sequence[tuple[str, Candle]]) -> tuple[list[Candle], tuple[dict, ...], int]:
+    """Remove only byte-equivalent candle duplicates; conflicting rows fail closed."""
+    by_open_time: dict[int, dict] = {}
+    for source_name, candle in source_rows:
+        existing = by_open_time.get(candle.open_time)
+        if existing is None:
+            by_open_time[candle.open_time] = {"candle": candle, "sources": [source_name]}
+            continue
+        if existing["candle"] != candle:
+            raise BinanceRetrievalError(
+                "conflicting duplicate candle open_time "
+                f"{candle.open_time} in archives {existing['sources']} and {source_name}"
+            )
+        existing["sources"].append(source_name)
+
+    unique_candles = []
+    duplicate_details = []
+    duplicate_rows_removed = 0
+    for open_time, item in sorted(by_open_time.items()):
+        unique_candles.append(item["candle"])
+        if len(item["sources"]) > 1:
+            removed = len(item["sources"]) - 1
+            duplicate_rows_removed += removed
+            duplicate_details.append({
+                "open_time_ms": open_time,
+                "open_time_utc": datetime.fromtimestamp(open_time / 1000, timezone.utc).isoformat(),
+                "sources": list(item["sources"]),
+                "identical_values": True,
+                "duplicate_rows_removed": removed,
+            })
+    return unique_candles, tuple(duplicate_details), duplicate_rows_removed
+
+
 def fetch_vision_history(
     symbol: str,
     interval: str,
@@ -377,7 +410,7 @@ def fetch_vision_history(
     end_dt = datetime.fromtimestamp((end_ms - 1) / 1000, timezone.utc)
     current_month = _month_start(start_dt.date())
     last_month = _month_start(end_dt.date())
-    candles: list[Candle] = []
+    source_rows: list[tuple[str, Candle]] = []
     artifact_hashes: list[tuple[str, str]] = []
     missing_archives: list[str] = []
 
@@ -397,8 +430,9 @@ def fetch_vision_history(
 
         if monthly_result is not None:
             rows, digest = monthly_result
-            candles.extend(c for c in rows if start_ms <= c.open_time < end_ms)
-            artifact_hashes.append((monthly_url.rsplit("/", 1)[-1], digest))
+            source_name = monthly_url.rsplit("/", 1)[-1]
+            source_rows.extend((source_name, c) for c in rows if start_ms <= c.open_time < end_ms)
+            artifact_hashes.append((source_name, digest))
         else:
             # Missing monthly file or an incomplete final month: use daily archives.
             day_start = max(current_month, start_dt.date())
@@ -413,10 +447,12 @@ def fetch_vision_history(
                     missing_archives.append(daily_url)
                     continue
                 rows, digest = daily_result
-                candles.extend(c for c in rows if start_ms <= c.open_time < end_ms)
-                artifact_hashes.append((daily_url.rsplit("/", 1)[-1], digest))
+                source_name = daily_url.rsplit("/", 1)[-1]
+                source_rows.extend((source_name, c) for c in rows if start_ms <= c.open_time < end_ms)
+                artifact_hashes.append((source_name, digest))
         current_month = next_month
 
+    candles, duplicate_details, duplicate_rows_removed = deduplicate_identical_archive_rows(source_rows)
     candles, gaps = validate_candles(candles, INTERVAL_MS[interval])
     if not candles:
         raise BinanceRetrievalError(f"no Binance Vision history returned for {symbol} {interval}")
@@ -430,6 +466,8 @@ def fetch_vision_history(
         requested_start_time_ms=start_ms,
         requested_end_time_ms=end_ms,
         source_artifact_hashes=artifact_hashes,
+        duplicate_rows_removed=duplicate_rows_removed,
+        duplicate_open_time_details=duplicate_details,
     )
     return candles, manifest, tuple(missing_archives)
 
