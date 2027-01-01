@@ -226,7 +226,7 @@ class WorkflowOrchestrator:
 
         def record_lease_abandoned(item: _RunningTask, reason: str) -> None:
             self.ledger.append_event(run_id, "task.lease_abandoned",
-                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                {"task_id": item.task.task_id, "lease_id": item.lease_id, "attempt": item.prepared.attempt,
                  "owner_id": item.owner_id, "reason": reason,
                  "lease_expires_at_utc": item.lease_expires_at_utc},
                 idempotency_key=f"{item.task.idempotency_key}:lease-abandoned:{item.prepared.attempt}")
@@ -267,7 +267,7 @@ class WorkflowOrchestrator:
                     finish_future(future, item)
                 else:
                     record_lease_abandoned(item, reason)
-                    self.runtime.record_recovery_required(item.task, reason)
+                    self.runtime.record_recovery_required(item.task, reason, attempt=item.prepared.attempt)
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
                     detached_workers = True
                 del running[future]
@@ -295,12 +295,17 @@ class WorkflowOrchestrator:
                     dependency_states = [states.get(dep) for dep in step.depends_on]
                     if any(state in ("FAILED", "BLOCKED", "CANCELLED", "RECOVERY_REQUIRED", "SKIPPED")
                            for state in dependency_states):
+                        skipped_payload = {
+                            "inputs": step.payload,
+                            "dependency_results": {dep: results[dep] for dep in step.depends_on if dep in results},
+                        }
                         task = self.runtime.submit(
                             run_id=run_id,
                             engine_id=step.engine_id,
                             operation=step.operation,
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                             action=step.action,
+                            input_payload=skipped_payload,
                         )
                         self.ledger.append_event(run_id, "task.skipped",
                             {"task_id": task.task_id, "reason": "dependency_not_completed"},
