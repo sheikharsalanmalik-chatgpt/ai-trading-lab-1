@@ -6,6 +6,7 @@
 
 - Task submission records now persist the exact canonical JSON input payload and stable workflow step ID.
 - Runtime preparation rejects any execution payload that differs from the durable submission.
+- Durable task inputs are capped at 256 KiB and worker results at 1 MiB; large datasets/artifacts must be referenced, not copied into the control-plane ledger.
 - Each task attempt has an explicit attempt number. Completion, failure and recovery records are attempt-scoped.
 - Worker registrations must explicitly declare \`replay_safe=True\` before a previously started RESEARCH/SIMULATION task can be replayed.
 - External reads, writes and execution are not registered or automatically replayed.
