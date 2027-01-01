@@ -94,3 +94,31 @@ def test_approval_requires_identity_scope_and_stores_verified_audit_provenance()
     assert audit["auth_method"] == "webauthn"
     assert audit["assertion_id"]
     assert store.permits(subject_id="adapter", action="enable", scope="research")
+
+def test_approval_store_requires_mfa_and_persists_identity_audit_across_restart(tmp_path):
+    clock = FakeClock()
+    auth = verifier(clock)
+    path = str(tmp_path / "approvals.sqlite")
+    store = ApprovalStore(path, verifier=auth, clock=clock)
+    required = approval_scope("engine", "enable", "research")
+    password_only = auth.issue_token(
+        subject="human-1", scopes=(required,), auth_method="password"
+    )
+    with pytest.raises(PermissionError, match="MFA or WebAuthn"):
+        store.record(
+            subject_id="engine", action="enable", scope="research", decision="APPROVED",
+            identity_token=password_only, rationale="not strong enough", policy_version="p1",
+        )
+    token = auth.issue_token(
+        subject="human-1", scopes=(required,), auth_method="webauthn"
+    )
+    item = store.record(
+        subject_id="engine", action="enable", scope="research", decision="APPROVED",
+        identity_token=token, rationale="approved", policy_version="p1",
+    )
+    store.close()
+
+    reopened = ApprovalStore(path, verifier=auth, clock=clock)
+    assert reopened.permits(subject_id="engine", action="enable", scope="research")
+    assert reopened.get_identity_audit(item.approval_id)["subject"] == "human-1"
+    reopened.close()
