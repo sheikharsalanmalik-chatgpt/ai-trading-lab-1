@@ -207,6 +207,7 @@ class WorkflowOrchestrator:
                 idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                 action=step.action,
                 input_payload=payload,
+                workflow_step_id=step.step_id,
             )
             self.runtime.record_cancelled(task, reason)
             states[step.step_id] = "CANCELLED"
@@ -306,6 +307,7 @@ class WorkflowOrchestrator:
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                             action=step.action,
                             input_payload=skipped_payload,
+                            workflow_step_id=step.step_id,
                         )
                         self.ledger.append_event(run_id, "task.skipped",
                             {"task_id": task.task_id, "reason": "dependency_not_completed"},
@@ -334,6 +336,7 @@ class WorkflowOrchestrator:
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step.step_id}",
                             action=step.action,
                             input_payload=payload,
+                            workflow_step_id=step.step_id,
                         )
                         pending.remove(step_id)
                         if task.state is TaskState.BLOCKED:
@@ -401,6 +404,7 @@ class WorkflowOrchestrator:
                             idempotency_key=f"orchestrator:{workflow.workflow_id}:{step_id}",
                             action=skipped_step.action,
                             input_payload=skipped_payload,
+                            workflow_step_id=skipped_step.step_id,
                         )
                         self.ledger.append_event(run_id, "task.skipped",
                             {"task_id": task.task_id, "reason": "no_runnable_dependency_path"},
