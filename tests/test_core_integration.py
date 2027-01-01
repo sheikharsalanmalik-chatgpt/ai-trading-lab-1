@@ -1,0 +1,212 @@
+from datetime import datetime, timezone
+import hashlib
+
+from atl_core.adapters import AdapterGateway, AdapterRegistration, ReplayV02Adapter
+from atl_core.auth import HMACIdentityVerifier
+from atl_core.contracts import HandoffEnvelope
+from atl_core.executable import ExecutableStep, ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
+from atl_core.governance import ApprovalStore, approval_scope
+from atl_core.messaging import MessageBus
+from atl_core.monitoring import PhoneNotificationOutbox, WorkflowMonitor
+from atl_core.policy import ActionClass, AuthorizationPolicy
+from atl_core.recovery import RecoveryAction, RecoveryController
+from atl_core.runtime import ControlledRuntime, WorkerRegistration, WorkerRegistry
+from atl_core.workflow import WorkflowLedger, WorkflowStatus
+from atl_replay.ledger import ReplayEvent
+
+
+def now_utc():
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def build_core(database):
+    ledger = WorkflowLedger(database)
+    bus = MessageBus(database)
+    workers = WorkerRegistry()
+    runtime = ControlledRuntime(ledger, AuthorizationPolicy(), workers)
+    outbox = PhoneNotificationOutbox(database)
+    monitor = WorkflowMonitor(ledger, outbox)
+    return ledger, bus, workers, runtime, outbox, monitor
+
+
+def publish_completed_steps(bus, workflow, report):
+    for step in workflow.steps:
+        if step.step_id not in report.results:
+            continue
+        identity = f"{report.run_id}|{workflow.workflow_id}|{workflow.version}|{step.step_id}"
+        event_id = hashlib.sha256(identity.encode()).hexdigest()
+        envelope = HandoffEnvelope(
+            event_id=event_id,
+            run_id=report.run_id,
+            source_engine=step.engine_id,
+            record_type="workflow_step_result",
+            created_at_utc=now_utc(),
+            schema_version="1.0",
+            status="COMPLETED",
+            payload={
+                "workflow_id": workflow.workflow_id,
+                "workflow_version": workflow.version,
+                "step_id": step.step_id,
+                "result": report.results[step.step_id],
+            },
+            lineage_refs=(f"workflow:{workflow.workflow_id}:{step.step_id}",),
+            deduplication_key=identity,
+        )
+        bus.publish(envelope, idempotency_key=f"{report.run_id}:{step.step_id}:result")
+
+
+def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
+    database = str(tmp_path / "atl-e2e.sqlite")
+    ledger, bus, workers, runtime, outbox, monitor = build_core(database)
+    workers.register(WorkerRegistration(
+        "market-research", "summarize", ActionClass.RESEARCH,
+        lambda payload, key: {"summary": payload["inputs"]["topic"], "confidence": 0.82},
+        replay_safe=True,
+    ))
+    workers.register(WorkerRegistration(
+        "risk-review", "check", ActionClass.SIMULATION,
+        lambda payload, key: {"risk_gate": "PASS", "checks": 7},
+        replay_safe=True,
+    ))
+    bus.subscribe("reporting-consumer", record_types=("workflow_step_result",))
+    workflow = ExecutableWorkflow("synthetic-research-flow", "1.0", (
+        ExecutableStep("research", "market-research", "summarize", payload={"topic": "synthetic"}),
+        ExecutableStep("risk", "risk-review", "check", depends_on=("research",)),
+    ))
+
+    report = WorkflowOrchestrator(runtime, max_workers=2).execute(workflow)
+    assert report.status is WorkflowStatus.COMPLETED
+    assert report.results["risk"]["risk_gate"] == "PASS"
+    publish_completed_steps(bus, workflow, report)
+
+    deliveries = bus.claim("reporting-consumer", worker_id="reporting-worker", limit=10)
+    assert len(deliveries) == 2
+    assert [item.envelope.payload["step_id"] for item in deliveries] == ["research", "risk"]
+    for item in deliveries:
+        bus.acknowledge("reporting-consumer", item.message_id, worker_id="reporting-worker")
+    assert all(
+        any(event["event_type"] == "DELIVERY_ACKNOWLEDGED"
+            for event in bus.delivery_events("reporting-consumer", item.message_id))
+        for item in deliveries
+    )
+    assert ledger.verify_chain(report.run_id)
+    assert monitor.snapshot(report.run_id).status == "COMPLETED"
+    assert outbox.pending() == []
+    ledger.close()
+    bus.close()
+    outbox.close()
+
+
+def test_stage5_replay_adapter_passes_authenticated_gateway_then_bus(tmp_path):
+    database = str(tmp_path / "atl-stage5-adapter.sqlite")
+    ledger, bus, workers, runtime, outbox, monitor = build_core(database)
+    event = ReplayEvent(
+        replay_version="0.2", family="Trend Reversal", horizon_hours=24,
+        symbol="BTCUSDT", signal_time_ms=1798761600000, entry_time_ms=None,
+        exit_time_ms=None, status="SIGNAL_ONLY", rejection_reason=None,
+        raw_entry=None, raw_exit=None, stop=None, target=None, exit_reason=None,
+        gross_return=None, net_return=None, fee_bps_per_side=10,
+        slippage_bps_per_side=5, btc_regime="Bull", asset_volatility_regime="Normal",
+        btc_benchmark_return=None, eth_benchmark_return=None, dataset_hash="a" * 64,
+    )
+    adapter = ReplayV02Adapter([event], run_id="stage5-synthetic-run", exported_at_utc=now_utc())
+    envelope = adapter.export_records()[0]
+
+    verifier = HMACIdentityVerifier(
+        b"test-signing-secret-32-bytes-long!!",
+        issuer="atl-test-idp", audience="ai-trading-lab",
+    )
+    approvals = ApprovalStore(database, verifier=verifier)
+    scope = "0.1.0|replay_event"
+    token = verifier.issue_token(
+        subject="operator-1",
+        scopes=(approval_scope("atl_replay", "enable_adapter", scope),),
+        lifetime_seconds=3600, auth_method="webauthn",
+    )
+    approvals.record(
+        subject_id="atl_replay", action="enable_adapter", scope=scope,
+        decision="APPROVED", identity_token=token,
+        rationale="synthetic integration test only", policy_version="test-policy-1",
+    )
+    gateway = AdapterGateway(approvals)
+    gateway.register(AdapterRegistration("atl_replay", "0.1.0", True, ("replay_event",)))
+    accepted = gateway.accept(envelope)
+    bus.subscribe("stage5-audit-consumer", record_types=("replay_event",), source_engines=("atl_replay",))
+    bus.publish(accepted, idempotency_key="stage5-replay-event-1")
+
+    delivery = bus.claim("stage5-audit-consumer", worker_id="audit-worker")[0]
+    assert delivery.envelope.payload["replay_version"] == "0.2"
+    assert delivery.envelope.payload["symbol"] == "BTCUSDT"
+    bus.acknowledge("stage5-audit-consumer", delivery.message_id, worker_id="audit-worker")
+    approvals.close()
+    ledger.close()
+    bus.close()
+    outbox.close()
+
+
+def test_interrupted_workflow_recovers_safely_then_publishes_recovered_result(tmp_path):
+    database = str(tmp_path / "atl-recovery-e2e.sqlite")
+    ledger, bus, workers, runtime, outbox, monitor = build_core(database)
+    calls = []
+    workers.register(WorkerRegistration(
+        "research", "recoverable", ActionClass.RESEARCH,
+        lambda payload, key: (calls.append(key) or {"recovered": payload["inputs"]["seed"] + 1}),
+        replay_safe=True,
+    ))
+    bus.subscribe("downstream", record_types=("workflow_step_result",))
+    workflow = ExecutableWorkflow("recovery-flow", "1.0", (
+        ExecutableStep("one", "research", "recoverable", payload={"seed": 41}),
+    ))
+    run = ledger.create_run("recovery-flow@1.0")
+    ledger.transition(run.run_id, WorkflowStatus.RUNNING, idempotency_key="test:start")
+    task_payload = {"inputs": {"seed": 41}, "dependency_results": {}}
+    task = runtime.submit(
+        run_id=run.run_id, engine_id="research", operation="recoverable",
+        idempotency_key="orchestrator:recovery-flow:one",
+        input_payload=task_payload, workflow_step_id="one",
+    )
+    runtime.prepare(task, task_payload)  # Durable start exists; simulate process loss before completion.
+
+    controller = RecoveryController(runtime)
+    inspected = controller.recover(workflow, run.run_id, auto_resume=False)
+    assert inspected.decisions[0].action is RecoveryAction.SAFE_TO_REPLAY
+    recovered = controller.recover(workflow, run.run_id, auto_resume=True)
+    assert recovered.status is WorkflowStatus.COMPLETED
+    assert calls == [task.idempotency_key]
+
+    report = WorkflowExecutionReport(
+        run_id=run.run_id, workflow_id=workflow.workflow_id, workflow_version=workflow.version,
+        status=recovered.status, task_states={"one": "COMPLETED"},
+        results={"one": {"recovered": 42}},
+        started_at_utc=now_utc(), finished_at_utc=now_utc(), elapsed_seconds=0.0,
+    )
+    publish_completed_steps(bus, workflow, report)
+    delivery = bus.claim("downstream", worker_id="downstream-worker")[0]
+    assert delivery.envelope.payload["result"] == {"recovered": 42}
+    bus.acknowledge("downstream", delivery.message_id, worker_id="downstream-worker")
+    assert monitor.snapshot(run.run_id).chain_valid is True
+    ledger.close()
+    bus.close()
+    outbox.close()
+
+
+def test_external_execution_remains_blocked_across_workflow_and_handoff_boundary(tmp_path):
+    database = str(tmp_path / "atl-execution-block.sqlite")
+    ledger, bus, workers, runtime, outbox, monitor = build_core(database)
+    bus.subscribe("consumer", record_types=("workflow_step_result",))
+    workflow = ExecutableWorkflow("execution-denied", "1.0", (
+        ExecutableStep(
+            "place-order", "broker", "submit-order",
+            action=ActionClass.EXECUTION,
+            payload={"symbol": "BTCUSDT", "side": "BUY"},
+        ),
+    ))
+    report = WorkflowOrchestrator(runtime).execute(workflow)
+    assert report.status is WorkflowStatus.PARTIAL
+    assert report.task_states["place-order"] == "BLOCKED"
+    publish_completed_steps(bus, workflow, report)
+    assert bus.claim("consumer", worker_id="consumer-worker") == []
+    assert monitor.snapshot(report.run_id).chain_valid is True
+    ledger.close()
+    bus.close()
+    outbox.close()
