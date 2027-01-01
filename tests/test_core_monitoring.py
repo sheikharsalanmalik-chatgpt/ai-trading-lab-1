@@ -74,6 +74,9 @@ def test_monitor_detects_stale_running_workflow_and_summarizes_status(tmp_path):
     assert summary.run_count == 1
     assert summary.status_counts["RUNNING"] == 1
     assert summary.stale_running_run_ids == (run.run_id,)
+    notification_ids = monitor.enqueue_phone_alerts(stale_after_seconds=300)
+    assert len(notification_ids) == 1
+    assert outbox.get(notification_ids[0])["severity"] == "WARNING"
     ledger.close()
     outbox.close()
 
