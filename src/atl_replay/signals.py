@@ -27,6 +27,16 @@ def _synchronized(h1: Sequence[Candle], h4: Sequence[Candle]):
     return [(i, by_close[c.close_time]) for i, c in enumerate(h1) if c.close_time in by_close]
 
 
+def _eligible_breakout_retests(break_i: int, common_by_1h: dict[int, int], one_h_length: int):
+    """Return only retest bars whose 1h and 4h candles close together."""
+    end = min(break_i + 4, one_h_length - 1)
+    return [
+        (i, common_by_1h[i])
+        for i in range(break_i + 1, end)
+        if i in common_by_1h
+    ]
+
+
 def _rv_ok(rows, i, threshold):
     value = relative_volume(rows, i, recent=4, prior=16)
     return value is not None and value >= threshold
@@ -185,22 +195,17 @@ def generate_signals(
         if c1.close > prior_1h_high and c4.close > prior_4h_high:
             setups.append((i, j, prior_1h_high))
 
+    common_by_1h = dict(common)
     for break_i, break_j, level in setups:
-        for retest_i in range(break_i + 1, min(break_i + 4, len(one_h)-1)):
+        for retest_i, retest_j in _eligible_breakout_retests(break_i, common_by_1h, len(one_h)):
             candle = one_h[retest_i]
             if candle.close <= level:
                 break
             if candle.low <= level and candle.close > level:
                 entry_i = retest_i + 1
                 if entry_i < len(one_h):
-                    completed_4h = [
-                        k for k, bar in enumerate(four_h)
-                        if bar.close_time <= candle.close_time
-                    ]
-                    if not completed_4h:
-                        break
-                    retest_j = completed_4h[-1]
-                    # OOS boundary uses the retest candle's completed UTC close.
+                    # Both the retest 1h candle and its corresponding 4h candle
+                    # must be completed at this exact synchronized UTC close.
                     out.append(Signal(
                         "Breakout Confirmation", symbol, candle.close_time + 1,
                         retest_i, retest_j, entry_i, one_h[entry_i].open_time, level
