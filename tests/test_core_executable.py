@@ -160,8 +160,6 @@ def test_step_timeout_requires_recovery_and_is_not_automatically_replayed():
     assert report.status is WorkflowStatus.RECOVERY_REQUIRED
     assert report.task_states["slow"] == "RECOVERY_REQUIRED"
     assert finished.wait(1)
-    event_types = [event["event_type"] for event in ledger.events(report.run_id)]
-    assert "task.lease_abandoned" in event_types
     assert len(calls) == 1
     event_types = [event["event_type"] for event in ledger.events(report.run_id)]
     assert "task.lease_acquired" in event_types
@@ -197,6 +195,8 @@ def test_workflow_timeout_and_invalid_run_id_fail_closed():
     assert report.status is WorkflowStatus.RECOVERY_REQUIRED
     assert report.task_states["slow"] == "RECOVERY_REQUIRED"
     assert finished.wait(1)
+    event_types = [event["event_type"] for event in ledger.events(report.run_id)]
+    assert "task.lease_abandoned" in event_types
 
 
 def test_orchestrator_rejects_invalid_parallelism_and_non_finite_step_timeout():
