@@ -61,6 +61,34 @@ class ControlledRuntime:
         self.ledger.append_event(run_id,"task.submitted",{"task_id":task_id,"engine_id":engine_id,"operation":operation,"action":action.value,"state":state.value,"reason":decision.reason_code},idempotency_key=idempotency_key)
         return Task(task_id,run_id,engine_id,operation,state,idempotency_key,action)
     def execute(self,task:Task,payload:dict)->dict:
+        # A caller-created Task object is not authority to execute. Require an exact,
+        # durable task.submitted record created by this runtime's intake path.
+        expected_task_id=str(uuid5(NAMESPACE_URL,task.run_id+":"+task.idempotency_key))
+        if task.task_id != expected_task_id:
+            raise PermissionError("task identity does not match its idempotency key")
+        try:
+            self.ledger.get_run(task.run_id)
+        except KeyError as exc:
+            raise PermissionError("task run does not exist") from exc
+        submitted=None
+        for event in self.ledger.events(task.run_id):
+            if event["event_type"] != "task.submitted":
+                continue
+            event_payload=json.loads(event["payload_json"])
+            if event_payload.get("task_id")==task.task_id:
+                submitted=(event,event_payload)
+                break
+        if submitted is None:
+            raise PermissionError("task has no durable submission record")
+        event,event_payload=submitted
+        if (
+            event["idempotency_key"] != task.idempotency_key
+            or event_payload.get("engine_id") != task.engine_id
+            or event_payload.get("operation") != task.operation
+            or event_payload.get("action") != task.action.value
+            or event_payload.get("state") != task.state.value
+        ):
+            raise PermissionError("task object does not match its durable submission record")
         if task.state is not TaskState.ACCEPTED: raise PermissionError("only accepted tasks may execute")
         if task.action not in (ActionClass.RESEARCH,ActionClass.SIMULATION):
             raise PermissionError("external reads, writes and execution are not executable")
