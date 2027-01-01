@@ -116,6 +116,16 @@ def check_final_daily_archives(
     )
 
 
+def replay_completion_status(replay):
+    """Require both successful replay execution and fully matured events."""
+    pending = sum(
+        event.status == "MATURITY_PENDING"
+        for run in replay.runs
+        for event in run.events
+    )
+    return replay.complete and pending == 0, pending
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="stage5-output")
@@ -243,8 +253,10 @@ def main() -> int:
             **summarize(events),
         })
 
+    replay_is_complete, pending_events = replay_completion_status(replay)
     report = {
-        "status": "COMPLETE" if replay.complete else "INCOMPLETE",
+        "status": "COMPLETE" if replay_is_complete else "INCOMPLETE",
+        "maturity_pending_events": pending_events,
         "replay_name": "Independent Replay v0.2",
         "checked_at_utc": now.isoformat(),
         "oos_start_utc_inclusive": OOS_START.isoformat(),
@@ -273,9 +285,10 @@ def main() -> int:
         "runs": len(replay.runs),
         "errors": len(replay.errors),
         "benchmark_issues": replay.benchmark_issue_count,
+        "maturity_pending_events": pending_events,
         "ledger_sha256": replay.ledger_sha256,
     }, indent=2))
-    return 0 if replay.complete else 4
+    return 0 if replay_is_complete else 4
 
 
 if __name__ == "__main__":
