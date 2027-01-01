@@ -15,6 +15,7 @@ on:
       - ".github/workflows/stage5-walkforward.yml"
       - "scripts/run_stage5_walkforward.py"
       - "src/atl_replay/walkforward.py"
+      - "src/atl_replay/signals.py"
 
 permissions:
   contents: read

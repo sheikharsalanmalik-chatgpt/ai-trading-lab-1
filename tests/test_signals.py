@@ -20,6 +20,23 @@ class SignalEngineTests(unittest.TestCase):
         self.assertEqual(signal.signal_time_ms, h4[0].close_time + 1)
         self.assertEqual(signal.entry_time_ms, h1[4].open_time)
 
+
+    def test_breakout_retest_candidates_preserve_noncommon_closes_and_exact_4h_match(self):
+        from atl_replay.signals import _breakout_retest_candidates
+
+        # Breakout at common index 3; next three 1h candles are 4, 5, 6.
+        # The next common 4h close at index 7 is outside the allowed window.
+        self.assertEqual(
+            _breakout_retest_candidates(3, {3: 0, 7: 1, 11: 2}, 20),
+            [(4, None), (5, None), (6, None)],
+        )
+        # If an exact common close exists inside the window, retain its matching
+        # 4h index; never substitute the latest already-completed 4h candle.
+        self.assertEqual(
+            _breakout_retest_candidates(3, {3: 0, 5: 1, 7: 2}, 20),
+            [(4, None), (5, 1), (6, None)],
+        )
+
     def test_flat_market_emits_no_signals(self):
         h1=flat_series(500, 3_600_000)
         h4=flat_series(160, 14_400_000)

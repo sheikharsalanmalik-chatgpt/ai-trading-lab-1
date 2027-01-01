@@ -13,6 +13,7 @@ on:
       - main
     paths:
       - "scripts/run_stage5_oos.py"
+      - "src/atl_replay/signals.py"
 
 permissions:
   contents: read
