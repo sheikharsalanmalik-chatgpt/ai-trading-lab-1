@@ -9,7 +9,7 @@ import sqlite3
 from uuid import uuid4
 
 from .auth import IdentityVerifier, VerifiedPrincipal
-from .sqlite_support import new_lock, open_sqlite, serialized
+from .sqlite_support import new_lock, open_sqlite, record_schema_version, serialized
 
 
 def _aware_utc(value: str) -> datetime:
@@ -94,6 +94,7 @@ class ApprovalStore:
             BEGIN SELECT RAISE(ABORT,'approval identity records are append-only'); END;
         """)
         self.db.commit()
+        record_schema_version(self.db, component="approval_store", version=2, description="signed identity provenance, scoped approvals and append-only revocation history")
 
     @serialized
     def close(self):
