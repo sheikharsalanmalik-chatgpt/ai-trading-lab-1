@@ -1,6 +1,14 @@
 import unittest
 
-from atl_replay.ingestion import BinanceRetrievalError, FROZEN_COHORT, fetch_history, ingest_api_cohort, split_contiguous_segments
+from atl_replay.ingestion import (
+    BinanceRetrievalError,
+    FROZEN_COHORT,
+    FROZEN_COHORT_V1_0,
+    FROZEN_COHORT_V1_0_1,
+    fetch_history,
+    ingest_api_cohort,
+    split_contiguous_segments,
+)
 
 
 H1 = 3_600_000
@@ -62,9 +70,22 @@ class IngestionTests(unittest.TestCase):
                 page_fetcher=lambda *args: [],
             )
 
-    def test_frozen_cohort_contains_27_symbols(self):
-        self.assertEqual(len(FROZEN_COHORT), 27)
-        self.assertEqual(len(set(FROZEN_COHORT)), 27)
+    def test_original_v1_0_cohort_is_preserved_byte_for_byte(self):
+        self.assertEqual(len(FROZEN_COHORT_V1_0), 27)
+        self.assertEqual(FROZEN_COHORT_V1_0[22], "XPLUSUSDT")
+        self.assertEqual(len(set(FROZEN_COHORT_V1_0)), 27)
+
+    def test_v1_0_1_corrects_only_the_symbol_identifier(self):
+        self.assertEqual(len(FROZEN_COHORT_V1_0_1), 27)
+        self.assertEqual(len(set(FROZEN_COHORT_V1_0_1)), 27)
+        self.assertEqual(FROZEN_COHORT_V1_0_1[22], "XPLUSDT")
+        differences = [
+            (before, after)
+            for before, after in zip(FROZEN_COHORT_V1_0, FROZEN_COHORT_V1_0_1)
+            if before != after
+        ]
+        self.assertEqual(differences, [("XPLUSUSDT", "XPLUSDT")])
+        self.assertEqual(FROZEN_COHORT, FROZEN_COHORT_V1_0_1)
 
     def test_cohort_ingestion_keeps_successes_and_records_failures(self):
         def page_fetcher(symbol, interval, start_ms, end_ms, limit):
