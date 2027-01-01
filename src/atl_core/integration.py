@@ -155,7 +155,10 @@ class WorkflowHandoffCoordinator:
             else:
                 published.append(message_id)
 
-        summary_identity = f"{execution.run_id}|{workflow.workflow_id}|{workflow.version}|summary"
+        summary_identity = (
+            f"{execution.run_id}|{workflow.workflow_id}|{workflow.version}|summary|"
+            f"{execution.finished_at_utc}"
+        )
         summary_event_id = _event_id(summary_identity)
         summary = HandoffEnvelope(
             event_id=summary_event_id,
@@ -180,12 +183,12 @@ class WorkflowHandoffCoordinator:
         summary_published = False
         try:
             message_id = self.bus.publish(
-                summary, idempotency_key=f"workflow:{execution.run_id}:summary"
+                summary, idempotency_key=f"workflow:{execution.run_id}:summary:{execution.finished_at_utc}"
             )
             self.orchestrator.ledger.append_event(
                 execution.run_id, "handoff.summary_published",
                 {"message_id": message_id, "event_id": summary_event_id},
-                idempotency_key=f"handoff:{execution.run_id}:summary:published",
+                idempotency_key=f"handoff:{execution.run_id}:summary:{execution.finished_at_utc}:published",
             )
             published.append(message_id)
             summary_published = True
@@ -193,7 +196,7 @@ class WorkflowHandoffCoordinator:
             self.orchestrator.ledger.append_event(
                 execution.run_id, "handoff.summary_publish_failed",
                 {"event_id": summary_event_id, "error_type": type(exc).__name__, "message": str(exc)},
-                idempotency_key=f"handoff:{execution.run_id}:summary:failed:{uuid4()}",
+                idempotency_key=f"handoff:{execution.run_id}:summary:{execution.finished_at_utc}:failed:{uuid4()}",
             )
 
         return HandoffPublicationReport(
