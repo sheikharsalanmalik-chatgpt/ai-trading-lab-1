@@ -12,6 +12,10 @@ from .policy import ActionClass, AuthorizationPolicy
 from .workflow import WorkflowLedger
 
 
+MAX_TASK_INPUT_BYTES = 256 * 1024
+MAX_TASK_RESULT_BYTES = 1024 * 1024
+
+
 class TaskState(str, Enum):
     ACCEPTED = "ACCEPTED"
     BLOCKED = "BLOCKED"
@@ -104,7 +108,8 @@ class ControlledRuntime:
             raise ValueError("input_payload must be a JSON object")
         if workflow_step_id is not None and (not isinstance(workflow_step_id, str) or not workflow_step_id.strip()):
             raise ValueError("workflow_step_id must be a non-empty string when supplied")
-        canonical_json(payload)
+        if len(canonical_json(payload).encode("utf-8")) > MAX_TASK_INPUT_BYTES:
+            raise ValueError("task input payload exceeds the 256 KiB limit; store evidence references, not raw datasets")
         self.ledger.get_run(run_id)
         task_id = str(uuid5(NAMESPACE_URL, run_id + ":" + idempotency_key))
         decision = self.policy.authorize(action)
@@ -185,6 +190,8 @@ class ControlledRuntime:
             raise PermissionError("external reads, writes and execution are not executable")
         if not isinstance(payload, dict) or canonical_json(payload) != canonical_json(task.input_payload):
             raise PermissionError("execution payload does not match the durable submitted input")
+        if len(canonical_json(payload).encode("utf-8")) > MAX_TASK_INPUT_BYTES:
+            raise ValueError("task input payload exceeds the 256 KiB limit")
         worker = self.workers.get(task.engine_id, task.operation)
         if worker.action is not task.action:
             raise PermissionError("worker action does not match task authorization")
@@ -231,13 +238,15 @@ class ControlledRuntime:
         result = prepared.worker.handler(prepared.payload, prepared.task.idempotency_key)
         if not isinstance(result, dict):
             raise ValueError("worker must return a JSON object")
-        canonical_json(result)
+        if len(canonical_json(result).encode("utf-8")) > MAX_TASK_RESULT_BYTES:
+            raise ValueError("worker result exceeds the 1 MiB limit; persist large artifacts by reference")
         return result
 
     def record_completed(self, prepared: PreparedTask, result: dict) -> None:
         if not isinstance(result, dict):
             raise ValueError("worker result must be a JSON object")
-        canonical_json(result)
+        if len(canonical_json(result).encode("utf-8")) > MAX_TASK_RESULT_BYTES:
+            raise ValueError("worker result exceeds the 1 MiB limit; persist large artifacts by reference")
         task = prepared.task
         self.ledger.append_event(
             task.run_id,
