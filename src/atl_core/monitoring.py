@@ -496,12 +496,13 @@ class WorkflowMonitor:
         )
 
     def enqueue_phone_alerts(
-        self, *, limit: int = 100, stale_after_seconds: float = 300
+        self, *, limit: int = 100, stale_after_seconds: float = 300,
+        stale_worker_after_seconds: float = 60,
     ) -> tuple[str, ...]:
         created = []
         stale_ids = set(self.stale_runs(older_than_seconds=stale_after_seconds))
         stale_workers = (
-            self.worker_heartbeats.stale_instances(older_than_seconds=stale_after_seconds)
+            self.worker_heartbeats.stale_instances(older_than_seconds=stale_worker_after_seconds)
             if self.worker_heartbeats is not None else []
         )
         for worker in stale_workers:
