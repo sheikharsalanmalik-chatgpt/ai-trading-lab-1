@@ -1,0 +1,51 @@
+name: Stage 5 duplicate archive diagnostic
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/diagnose_stage5_duplicate_archives.py"
+      - ".github/workflows/stage5-duplicate-archive-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose-duplicates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install replay package
+        run: python -m pip install -e .
+
+      - name: Diagnose AVAXUSDT 4h archive duplicates
+        run: |
+          set +e
+          python scripts/diagnose_stage5_duplicate_archives.py \
+            --symbol AVAXUSDT \
+            --interval 4h \
+            --start "2025-12-17T00:00:00+00:00" \
+            --end "2026-12-31T12:00:00+00:00" \
+            --output /tmp/stage5_duplicate_archive_diagnostic.json
+          runner_status=$?
+          cat /tmp/stage5_duplicate_archive_diagnostic.json
+          exit "$runner_status"
+
+      - name: Publish duplicate-source diagnostic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage5-duplicate-archive-diagnostic
+          path: /tmp/stage5_duplicate_archive_diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 1
