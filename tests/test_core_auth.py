@@ -39,7 +39,8 @@ def test_identity_assertion_requires_valid_signature_issuer_audience_and_scope()
         auth.verify(token, required_scope="approval:grant:adapter-1:enable:live")
 
     encoded, signature = token.split(".")
-    tampered = encoded[:-2] + ("AA" if encoded[-2:] != "AA" else "BB") + "." + signature
+    changed_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+    tampered = encoded + "." + changed_signature
     with pytest.raises(PermissionError, match="signature"):
         auth.verify(tampered, required_scope=required)
 
