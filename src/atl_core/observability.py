@@ -27,6 +27,8 @@ def build_run_report(ledger:WorkflowLedger,run_id:str)->RuntimeReport:
         elif event["event_type"]=="task.completed": tasks[task_id]="COMPLETED"
         elif event["event_type"]=="task.failed": tasks[task_id]="FAILED"
         elif event["event_type"]=="task.recovery_required": tasks[task_id]="RECOVERY_REQUIRED"
+        elif event["event_type"]=="task.cancelled": tasks[task_id]="CANCELLED"
+        elif event["event_type"]=="task.skipped": tasks[task_id]="SKIPPED"
     state_counts=dict(Counter(tasks.values()))
     outstanding=tuple(sorted(task_id for task_id,state in tasks.items() if state in ("ACCEPTED","RUNNING","RECOVERY_REQUIRED")))
     return RuntimeReport(run_id,len(events),counts,state_counts,outstanding,ledger.verify_chain(run_id))
