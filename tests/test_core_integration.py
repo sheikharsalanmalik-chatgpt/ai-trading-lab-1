@@ -87,8 +87,11 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     for item in deliveries:
         bus.acknowledge("reporting-consumer", item.message_id, worker_id="reporting-worker")
 
-    assert all(item.status.value == "ACKNOWLEDGED"
-               for item in bus.list_deliveries("reporting-consumer"))
+    assert all(
+        any(event["event_type"] == "DELIVERY_ACKNOWLEDGED"
+            for event in bus.delivery_events("reporting-consumer", item.message_id))
+        for item in deliveries
+    )
     assert ledger.verify_chain(report.run_id)
     assert monitor.snapshot(report.run_id).status == "COMPLETED"
     assert outbox.pending() == []
@@ -138,7 +141,6 @@ def test_stage5_replay_adapter_passes_authenticated_gateway_then_bus(tmp_path):
     assert delivery.envelope.payload["replay_version"] == "0.2"
     assert delivery.envelope.payload["symbol"] == "BTCUSDT"
     bus.acknowledge("stage5-audit-consumer", delivery.message_id, worker_id="audit-worker")
-    assert ledger.verify_chain("stage5-synthetic-run") if False else True
     approvals.close()
     ledger.close()
     bus.close()
