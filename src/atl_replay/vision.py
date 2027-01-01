@@ -243,18 +243,28 @@ def check_history_archive_sidecars(
     end_dt = datetime.fromtimestamp((end_ms - 1) / 1000, timezone.utc)
     retrieval_time_ms = int(retrieved_at.astimezone(timezone.utc).timestamp() * 1000)
     missing_or_invalid = []
+    monthly_fallbacks = []
     checked_monthly = 0
     checked_daily = 0
+    required_sidecars = 0
     request_index = 0
 
     def check_sidecar(url: str, symbol: str, interval: str, archive_kind: str) -> bool:
-        nonlocal request_index
+        nonlocal request_index, required_sidecars
         if request_index and request_spacing_seconds:
             sleep(request_spacing_seconds)
         request_index += 1
         try:
             payload = archive_fetcher(url + ".CHECKSUM")
             if payload is None:
+                if archive_kind == "monthly":
+                    monthly_fallbacks.append({
+                        "symbol": symbol, "interval": interval,
+                        "url": url + ".CHECKSUM",
+                        "reason": "monthly_checksum_not_published_fallback_to_daily",
+                    })
+                    return False
+                required_sidecars += 1
                 missing_or_invalid.append({
                     "symbol": symbol, "interval": interval, "archive_kind": archive_kind,
                     "url": url + ".CHECKSUM", "reason": "checksum_not_published",
@@ -262,6 +272,7 @@ def check_history_archive_sidecars(
                 return False
             parts = payload.decode("utf-8").strip().split()
             digest = parts[0] if parts else ""
+            required_sidecars += 1
             if len(digest) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digest):
                 missing_or_invalid.append({
                     "symbol": symbol, "interval": interval, "archive_kind": archive_kind,
@@ -270,6 +281,7 @@ def check_history_archive_sidecars(
                 return False
             return True
         except Exception as exc:
+            required_sidecars += 1
             missing_or_invalid.append({
                 "symbol": symbol, "interval": interval, "archive_kind": archive_kind,
                 "url": url + ".CHECKSUM", "reason": f"probe_error:{type(exc).__name__}:{exc}",
@@ -296,11 +308,10 @@ def check_history_archive_sidecars(
                     if monthly_ok:
                         current_month = next_month
                         continue
-                    # A missing monthly sidecar is the same fallback condition
-                    # used for an unpublished monthly archive. An invalid or
-                    # failed probe remains recorded and cannot be hidden by fallback.
+                    # Only an unpublished monthly sidecar falls back to daily.
+                    # Invalid digests and transport errors remain hard failures.
                     last_issue = missing_or_invalid[-1] if missing_or_invalid else {}
-                    if last_issue.get("reason") != "checksum_not_published":
+                    if last_issue and last_issue.get("archive_kind") == "monthly":
                         current_month = next_month
                         continue
 
@@ -315,7 +326,7 @@ def check_history_archive_sidecars(
                     check_sidecar(daily_url, symbol, interval, "daily")
                 current_month = next_month
 
-    expected = checked_monthly + checked_daily
+    expected = required_sidecars
     return {
         "schema_version": "stage5-history-archive-preflight-v0.1",
         "history_start_utc": start_dt.isoformat(),
@@ -329,6 +340,7 @@ def check_history_archive_sidecars(
         "sidecars_available_and_valid": expected - len(missing_or_invalid),
         "sidecars_missing_or_invalid": len(missing_or_invalid),
         "missing_or_invalid": missing_or_invalid,
+        "monthly_fallbacks": monthly_fallbacks,
         "candle_archives_downloaded": False,
         "market_data_ingested": False,
         "replay_executed": False,
