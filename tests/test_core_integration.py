@@ -80,7 +80,7 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     for item in deliveries:
         bus.acknowledge("reporting-consumer", item.message_id, worker_id="reporting-worker")
     first_events = bus.delivery_events("reporting-consumer", next(
-        event["message_id"] for event in ledger.events(report.run_id)
+        json.loads(event["payload_json"])["message_id"] for event in ledger.events(report.run_id)
         if event["event_type"] == "handoff.published" and
         json.loads(event["payload_json"]).get("step_id") == "research"
     ))
