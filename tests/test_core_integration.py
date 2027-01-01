@@ -253,3 +253,72 @@ def test_handoff_publication_retry_is_idempotent_and_does_not_duplicate_messages
     ledger.close()
     bus.close()
     outbox.close()
+
+def test_failed_step_handoff_blocks_dependents_until_recovery(tmp_path):
+    database = str(tmp_path / "atl-handoff-gate.sqlite")
+    ledger, bus, workers, runtime, outbox, monitor = build_core(database)
+    downstream_calls = []
+    workers.register(WorkerRegistration(
+        "research", "produce", ActionClass.RESEARCH,
+        lambda payload, key: {"evidence": "synthetic-result"}, replay_safe=True,
+    ))
+    workers.register(WorkerRegistration(
+        "risk-review", "consume", ActionClass.SIMULATION,
+        lambda payload, key: (downstream_calls.append(key) or {"reviewed": True}),
+        replay_safe=True,
+    ))
+    bus.subscribe("handoff-consumer", record_types=("workflow_step_result", "workflow_run_summary"))
+    workflow = ExecutableWorkflow("handoff-gate", "1.0", (
+        ExecutableStep("source", "research", "produce"),
+        ExecutableStep(
+            "dependent", "risk-review", "consume", depends_on=("source",),
+            action=ActionClass.SIMULATION,
+        ),
+    ))
+
+    class FailFirstStepPublication:
+        def __init__(self, inner):
+            self.inner = inner
+            self.failed = False
+        def publish(self, envelope, *, idempotency_key):
+            if not self.failed and envelope.record_type == "workflow_step_result":
+                self.failed = True
+                raise RuntimeError("temporary handoff outage")
+            return self.inner.publish(envelope, idempotency_key=idempotency_key)
+
+    coordinator = WorkflowHandoffCoordinator(
+        WorkflowOrchestrator(runtime), FailFirstStepPublication(bus)
+    )
+    first = coordinator.execute_and_publish(workflow)
+    assert first.execution.status is WorkflowStatus.RECOVERY_REQUIRED
+    assert first.execution.task_states["source"] == "RECOVERY_REQUIRED"
+    assert first.execution.task_states["dependent"] == "SKIPPED"
+    assert downstream_calls == []  # The dependent worker did not run without its prerequisite handoff.
+    assert first.failed_step_ids == ()  # publish_report retried the transient failure successfully.
+
+    recovered = RecoveryController(runtime).recover(
+        workflow, first.execution.run_id, auto_resume=True
+    )
+    assert recovered.status is WorkflowStatus.COMPLETED
+    assert downstream_calls
+    recovered_report = WorkflowExecutionReport(
+        run_id=first.execution.run_id, workflow_id=workflow.workflow_id,
+        workflow_version=workflow.version, status=recovered.status,
+        task_states={"source": "COMPLETED", "dependent": "COMPLETED"},
+        results={"source": {"evidence": "synthetic-result"}, "dependent": {"reviewed": True}},
+        started_at_utc=now_utc(), finished_at_utc=now_utc(), elapsed_seconds=0.0,
+    )
+    second = coordinator.publish_report(workflow, recovered_report)
+    assert second.summary_published is True
+    assert second.failed_step_ids == ()
+    deliveries = bus.claim("handoff-consumer", worker_id="consumer", limit=10)
+    assert len(deliveries) == 4  # Initial summary, source result, recovered dependent result, recovery summary.
+    summary_statuses = {
+        item.envelope.payload["workflow_status"]
+        for item in deliveries if item.envelope.record_type == "workflow_run_summary"
+    }
+    assert summary_statuses == {"RECOVERY_REQUIRED", "COMPLETED"}
+    assert ledger.verify_chain(first.execution.run_id)
+    ledger.close()
+    bus.close()
+    outbox.close()
