@@ -219,6 +219,13 @@ class WorkflowOrchestrator:
                  "lease_expires_at_utc": item.lease_expires_at_utc},
                 idempotency_key=item.task.idempotency_key + ":lease-expired")
 
+        def record_lease_abandoned(item: _RunningTask, reason: str) -> None:
+            self.ledger.append_event(run_id, "task.lease_abandoned",
+                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                 "owner_id": item.owner_id, "reason": reason,
+                 "lease_expires_at_utc": item.lease_expires_at_utc},
+                idempotency_key=item.task.idempotency_key + ":lease-abandoned")
+
         def finish_future(future: Future, item: _RunningTask) -> None:
             try:
                 result = future.result()
@@ -253,7 +260,7 @@ class WorkflowOrchestrator:
                     # The worker completed during the cancellation race. Preserve its real result.
                     finish_future(future, item)
                 else:
-                    record_lease_expired(item, reason)
+                    record_lease_abandoned(item, reason)
                     self.runtime.record_recovery_required(item.task, reason)
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
                     detached_workers = True
