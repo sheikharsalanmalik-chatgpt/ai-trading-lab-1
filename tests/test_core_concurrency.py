@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import json
 import sqlite3
 
+import pytest
+
 from atl_core.auth import HMACIdentityVerifier
 from atl_core.governance import ApprovalStore
 from atl_core.messaging import MessageBus
