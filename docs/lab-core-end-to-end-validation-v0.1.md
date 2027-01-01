@@ -49,6 +49,11 @@
 - The phone notification outbox still requires a separately approved phone push sink/provider for actual delivery.
 - External reads/writes and trading execution remain blocked by policy. No live or paper trading is activated.
 
-## Verification gate
+## Verification completed
 
-The complete repository test suite and Stage 5 CLI help smoke check must pass on the PR #11 head. Review the final CI result and known limitations before considering Step 6 complete. Do not merge PR #11 or earlier stacked PRs without explicit user approval.
+- GitHub Actions run 53200202855: **162 tests passed**; Stage 5 CLI help smoke check passed.
+- Tested code head: 1c6930c4dd6423ce3c7e246e0236c8b947496dcc.
+- Latest PR head db9e1da3bba244caa442296c12d1f023173734f2 adds documentation only after the passing run.
+- PR #11 is open, draft, mergeable and unmerged. No deployment or merge.
+
+Do not merge PR #11 or earlier stacked PRs without explicit user approval.
