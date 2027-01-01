@@ -53,11 +53,9 @@ def simulate_family_trade(
         return {"status": "REJECTED", "reason": "INVALID_OR_UNAVAILABLE_ENTRY_INDEX"}
     if not (0 <= sj < len(four_h)):
         return {"status": "REJECTED", "reason": "INVALID_SIGNAL_4H_INDEX"}
-    if family == "Breakout Confirmation":
-        if four_h[sj].close_time > one_h[si].close_time or signal.signal_time_ms != one_h[si].close_time + 1:
-            return {"status": "REJECTED", "reason": "INVALID_BREAKOUT_RETEST_TIMESTAMP"}
-    elif one_h[si].close_time != four_h[sj].close_time or signal.signal_time_ms != one_h[si].close_time + 1:
-        return {"status": "REJECTED", "reason": "SIGNAL_CLOSE_NOT_SYNCHRONIZED"}
+    if one_h[si].close_time != four_h[sj].close_time or signal.signal_time_ms != one_h[si].close_time + 1:
+        reason = "INVALID_BREAKOUT_RETEST_TIMESTAMP" if family == "Breakout Confirmation" else "SIGNAL_CLOSE_NOT_SYNCHRONIZED"
+        return {"status": "REJECTED", "reason": reason}
     if family == "Market-Relative Strength":
         if coin_btc_ratio_4h is None or len(coin_btc_ratio_4h) != len(four_h):
             return {"status": "REJECTED", "reason": "MISSING_RELATIVE_RATIO_DATA"}
