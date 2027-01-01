@@ -31,7 +31,7 @@ jobs:
       - name: Check checksum sidecars only
         run: |
           python scripts/preflight_stage5_archives.py \
-            --final-day "\${{ inputs.final_day }}" \
+            --final-day "${{ inputs.final_day }}" \
             --request-spacing-seconds 0.2 \
             --output /tmp/stage5_archive_preflight.json
 
