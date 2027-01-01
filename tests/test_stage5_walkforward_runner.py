@@ -57,17 +57,26 @@ def test_fold_summaries_assign_boundary_events_to_next_half_open_fold():
         make_event("2026-08-16T23:00:00+00:00"),
         make_event("2026-08-17T00:00:00+00:00"),
     ]
-    summaries = build_fold_summaries(events, windows)
+    fold0 = build_fold_summaries(events, windows[0])
+    fold1 = build_fold_summaries(events, windows[1])
 
-    assert len(summaries) == 5 * 5 * 2 * 3
-    selected = [
-        row for row in summaries
+    assert len(fold0) == 3 * 5 * 2 * 3
+    assert len(fold1) == 3 * 5 * 2 * 3
+    selected0 = [
+        row for row in fold0
         if row["family"] == "Momentum + Volume Expansion"
         and row["horizon_hours"] == 24
         and row["slippage_bps_per_side"] == 5
     ]
-    assert selected[0]["events_total"] == 1
-    assert selected[0]["closed"] == 1
-    assert selected[1]["events_total"] == 1
-    assert selected[1]["closed"] == 1
-    assert all(row["events_total"] == 0 for row in selected[2:])
+    selected1 = [
+        row for row in fold1
+        if row["family"] == "Momentum + Volume Expansion"
+        and row["horizon_hours"] == 24
+        and row["slippage_bps_per_side"] == 5
+    ]
+    assert selected0[0]["phase"] == "development" and selected0[0]["events_total"] == 0
+    assert selected0[1]["phase"] == "validation" and selected0[1]["events_total"] == 0
+    assert selected0[2]["phase"] == "test" and selected0[2]["events_total"] == 1
+    assert selected1[0]["phase"] == "development" and selected1[0]["events_total"] == 0
+    assert selected1[1]["phase"] == "validation" and selected1[1]["events_total"] == 1
+    assert selected1[2]["phase"] == "test" and selected1[2]["events_total"] == 1
