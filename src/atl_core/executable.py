@@ -10,6 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import Event
+import json
 import math
 import time
 from typing import Any
@@ -285,7 +286,7 @@ class WorkflowOrchestrator:
                             prior_events = self.ledger.events(run_id)
                             recovery_recorded = any(
                                 event["event_type"] == "task.recovery_required"
-                                and __import__("json").loads(event["payload_json"]).get("task_id") == task.task_id
+                                and json.loads(event["payload_json"]).get("task_id") == task.task_id
                                 for event in prior_events
                             )
                             if recovery_recorded:
