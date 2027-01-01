@@ -33,6 +33,13 @@ class WorkerRegistration:
     action:ActionClass
     handler:Callable[[dict,str],dict]
 
+@dataclass(frozen=True)
+class PreparedTask:
+    task: Task
+    worker: WorkerRegistration
+    payload: dict
+
+
 class WorkerRegistry:
     """Only explicitly registered in-process handlers are callable."""
     def __init__(self): self._handlers={}
@@ -60,9 +67,14 @@ class ControlledRuntime:
         state=TaskState.ACCEPTED if decision.allowed else TaskState.BLOCKED
         self.ledger.append_event(run_id,"task.submitted",{"task_id":task_id,"engine_id":engine_id,"operation":operation,"action":action.value,"state":state.value,"reason":decision.reason_code},idempotency_key=idempotency_key)
         return Task(task_id,run_id,engine_id,operation,state,idempotency_key,action)
-    def execute(self,task:Task,payload:dict)->dict:
-        # A caller-created Task object is not authority to execute. Require an exact,
-        # durable task.submitted record created by this runtime's intake path.
+    def _validate_submitted_task(self, task: Task) -> None:
+        if not isinstance(task, Task):
+            raise TypeError("runtime accepts only Task records")
+        if not isinstance(task.action, ActionClass) or not isinstance(task.state, TaskState):
+            raise PermissionError("task action and state must use declared enums")
+        if not all(isinstance(value, str) and value for value in
+                   (task.task_id, task.run_id, task.engine_id, task.operation, task.idempotency_key)):
+            raise PermissionError("task identity fields are invalid")
         expected_task_id=str(uuid5(NAMESPACE_URL,task.run_id+":"+task.idempotency_key))
         if task.task_id != expected_task_id:
             raise PermissionError("task identity does not match its idempotency key")
@@ -89,26 +101,78 @@ class ControlledRuntime:
             or event_payload.get("state") != task.state.value
         ):
             raise PermissionError("task object does not match its durable submission record")
-        if task.state is not TaskState.ACCEPTED: raise PermissionError("only accepted tasks may execute")
-        if task.action not in (ActionClass.RESEARCH,ActionClass.SIMULATION):
+
+    def prepare(self, task: Task, payload: dict) -> PreparedTask:
+        self._validate_submitted_task(task)
+        if task.state is not TaskState.ACCEPTED:
+            raise PermissionError("only accepted tasks may execute")
+        if task.action not in (ActionClass.RESEARCH, ActionClass.SIMULATION):
             raise PermissionError("external reads, writes and execution are not executable")
         worker=self.workers.get(task.engine_id,task.operation)
-        if worker.action is not task.action: raise PermissionError("worker action does not match task authorization")
-        events=self.ledger.events(task.run_id)
-        completed=next((e for e in reversed(events) if e["event_type"]=="task.completed" and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
-        if completed is not None: return json.loads(completed["payload_json"])["result"]
-        started=next((e for e in reversed(events) if e["event_type"]=="task.started" and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
-        if started is not None:
-            self.ledger.append_event(task.run_id,"task.recovery_required",{"task_id":task.task_id,"reason":"worker_started_without_terminal_record; automatic replay withheld"},idempotency_key=task.idempotency_key+":recovery-required")
-            raise RuntimeError("task requires operator recovery; worker was not replayed")
+        if worker.action is not task.action:
+            raise PermissionError("worker action does not match task authorization")
         canonical_json(payload)
-        self.ledger.append_event(task.run_id,"task.started",{"task_id":task.task_id,"engine_id":task.engine_id,"operation":task.operation},idempotency_key=task.idempotency_key+":started")
+        events=self.ledger.events(task.run_id)
+        completed=next((e for e in reversed(events)
+            if e["event_type"]=="task.completed"
+            and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
+        if completed is not None:
+            raise RuntimeError("task is already completed")
+        started=next((e for e in reversed(events)
+            if e["event_type"]=="task.started"
+            and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
+        if started is not None:
+            self.record_recovery_required(task, "worker_started_without_terminal_record; automatic replay withheld")
+            raise RuntimeError("task requires operator recovery; worker was not replayed")
+        self.ledger.append_event(task.run_id,"task.started",
+            {"task_id":task.task_id,"engine_id":task.engine_id,"operation":task.operation},
+            idempotency_key=task.idempotency_key+":started")
+        return PreparedTask(task,worker,payload)
+
+    def invoke_prepared(self, prepared: PreparedTask) -> dict:
+        result=prepared.worker.handler(prepared.payload,prepared.task.idempotency_key)
+        if not isinstance(result,dict):
+            raise ValueError("worker must return a JSON object")
+        canonical_json(result)
+        return result
+
+    def record_completed(self, prepared: PreparedTask, result: dict) -> None:
+        if not isinstance(result,dict):
+            raise ValueError("worker result must be a JSON object")
+        canonical_json(result)
+        task=prepared.task
+        self.ledger.append_event(task.run_id,"task.completed",
+            {"task_id":task.task_id,"result":result},
+            idempotency_key=task.idempotency_key+":completed")
+
+    def record_failed(self, task: Task, error: Exception) -> None:
+        self.ledger.append_event(task.run_id,"task.failed",
+            {"task_id":task.task_id,"error_type":type(error).__name__,"message":str(error)},
+            idempotency_key=task.idempotency_key+":failed")
+
+    def record_recovery_required(self, task: Task, reason: str) -> None:
+        self.ledger.append_event(task.run_id,"task.recovery_required",
+            {"task_id":task.task_id,"reason":reason},
+            idempotency_key=task.idempotency_key+":recovery-required")
+
+    def record_cancelled(self, task: Task, reason: str) -> None:
+        self.ledger.append_event(task.run_id,"task.cancelled",
+            {"task_id":task.task_id,"reason":reason},
+            idempotency_key=task.idempotency_key+":cancelled")
+
+    def execute(self,task:Task,payload:dict)->dict:
+        self._validate_submitted_task(task)
+        events=self.ledger.events(task.run_id)
+        completed=next((e for e in reversed(events)
+            if e["event_type"]=="task.completed"
+            and json.loads(e["payload_json"]).get("task_id")==task.task_id),None)
+        if completed is not None:
+            return json.loads(completed["payload_json"])["result"]
+        prepared=self.prepare(task,payload)
         try:
-            result=worker.handler(payload,task.idempotency_key)
-            if not isinstance(result,dict): raise ValueError("worker must return a JSON object")
-            canonical_json(result)
+            result=self.invoke_prepared(prepared)
         except Exception as exc:
-            self.ledger.append_event(task.run_id,"task.failed",{"task_id":task.task_id,"error_type":type(exc).__name__,"message":str(exc)},idempotency_key=task.idempotency_key+":failed")
+            self.record_failed(task,exc)
             raise
-        self.ledger.append_event(task.run_id,"task.completed",{"task_id":task.task_id,"result":result},idempotency_key=task.idempotency_key+":completed")
+        self.record_completed(prepared,result)
         return result
