@@ -6,6 +6,7 @@ from atl_core.auth import HMACIdentityVerifier
 from atl_core.contracts import HandoffEnvelope
 from atl_core.executable import ExecutableStep, ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
 from atl_core.governance import ApprovalStore, approval_scope
+from atl_core.integration import WorkflowHandoffCoordinator
 from atl_core.messaging import MessageBus
 from atl_core.monitoring import PhoneNotificationOutbox, WorkflowMonitor
 from atl_core.policy import ActionClass, AuthorizationPolicy
@@ -29,32 +30,6 @@ def build_core(database):
     return ledger, bus, workers, runtime, outbox, monitor
 
 
-def publish_completed_steps(bus, workflow, report):
-    for step in workflow.steps:
-        if step.step_id not in report.results:
-            continue
-        identity = f"{report.run_id}|{workflow.workflow_id}|{workflow.version}|{step.step_id}"
-        event_id = hashlib.sha256(identity.encode()).hexdigest()
-        envelope = HandoffEnvelope(
-            event_id=event_id,
-            run_id=report.run_id,
-            source_engine=step.engine_id,
-            record_type="workflow_step_result",
-            created_at_utc=now_utc(),
-            schema_version="1.0",
-            status="COMPLETED",
-            payload={
-                "workflow_id": workflow.workflow_id,
-                "workflow_version": workflow.version,
-                "step_id": step.step_id,
-                "result": report.results[step.step_id],
-            },
-            lineage_refs=(f"workflow:{workflow.workflow_id}:{step.step_id}",),
-            deduplication_key=identity,
-        )
-        bus.publish(envelope, idempotency_key=f"{report.run_id}:{step.step_id}:result")
-
-
 def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     database = str(tmp_path / "atl-e2e.sqlite")
     ledger, bus, workers, runtime, outbox, monitor = build_core(database)
@@ -74,10 +49,13 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
         ExecutableStep("risk", "risk-review", "check", depends_on=("research",)),
     ))
 
-    report = WorkflowOrchestrator(runtime, max_workers=2).execute(workflow)
+    coordinator = WorkflowHandoffCoordinator(WorkflowOrchestrator(runtime, max_workers=2), bus)
+    publication = coordinator.execute_and_publish(workflow)
+    report = publication.execution
     assert report.status is WorkflowStatus.COMPLETED
     assert report.results["risk"]["risk_gate"] == "PASS"
-    publish_completed_steps(bus, workflow, report)
+    assert len(publication.published_message_ids) == 3
+    assert publication.summary_published is True
 
     deliveries = bus.claim("reporting-consumer", worker_id="reporting-worker", limit=10)
     assert len(deliveries) == 2
@@ -180,7 +158,9 @@ def test_interrupted_workflow_recovers_safely_then_publishes_recovered_result(tm
         results={"one": {"recovered": 42}},
         started_at_utc=now_utc(), finished_at_utc=now_utc(), elapsed_seconds=0.0,
     )
-    publish_completed_steps(bus, workflow, report)
+    publication = WorkflowHandoffCoordinator(WorkflowOrchestrator(runtime), bus).publish_report(workflow, report)
+    assert publication.summary_published is True
+    assert publication.failed_step_ids == ()
     delivery = bus.claim("downstream", worker_id="downstream-worker")[0]
     assert delivery.envelope.payload["result"] == {"recovered": 42}
     bus.acknowledge("downstream", delivery.message_id, worker_id="downstream-worker")
@@ -201,10 +181,11 @@ def test_external_execution_remains_blocked_across_workflow_and_handoff_boundary
             payload={"symbol": "BTCUSDT", "side": "BUY"},
         ),
     ))
-    report = WorkflowOrchestrator(runtime).execute(workflow)
+    publication = WorkflowHandoffCoordinator(WorkflowOrchestrator(runtime), bus).execute_and_publish(workflow)
+    report = publication.execution
     assert report.status is WorkflowStatus.PARTIAL
     assert report.task_states["place-order"] == "BLOCKED"
-    publish_completed_steps(bus, workflow, report)
+    assert publication.summary_published is True
     assert bus.claim("consumer", worker_id="consumer-worker") == []
     assert monitor.snapshot(report.run_id).chain_valid is True
     ledger.close()
