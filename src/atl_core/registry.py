@@ -105,5 +105,9 @@ class SourceRecord:
             and self.access_mode is not AccessMode.UNAVAILABLE
             and data_class in self.data_classes
             and intended_use in self.permitted_uses
-            and (self.cost_status is not CostStatus.PAID or self.cost_approved)
+            and (
+                self.cost_status in (CostStatus.FREE, CostStatus.USAGE_LIMITED_FREE)
+                or (self.cost_status is CostStatus.PAID and self.cost_approved)
+            )
+            and (self.access_mode is not AccessMode.PAID or self.cost_status is CostStatus.PAID)
         )

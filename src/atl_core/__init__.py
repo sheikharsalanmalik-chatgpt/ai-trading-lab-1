@@ -1,16 +1,25 @@
 """AI Trading Lab shared control-plane foundations, v0.1."""
+from .adapters import AdapterGateway, AdapterRegistration, EngineAdapter, ReplayV02Adapter
 from .contracts import HandoffEnvelope, canonical_json
+from .governance import Approval, ApprovalStore
 from .identity import CanonicalEntity, EntityType, ExternalIdentifier, IdentityConfidence, InstrumentIdentity, wallet_identifier_key
+from .observability import RuntimeReport, build_run_report
 from .orchestration import WorkflowPlan, WorkflowStep, topological_order
+from .persistence import RegistryStore
 from .policy import ActionClass, AuthorizationPolicy, PolicyDecision
+from .quality import FreshnessProfile, QualityEvidence, QualityResult, QualityStatus, evaluate_quality
 from .registry import AccessMode, CostStatus, PermissionStatus, SourceLifecycle, SourceRecord, SourceType
+from .runtime import ControlledRuntime, Task, TaskState, WorkerRegistration, WorkerRegistry
 from .workflow import WorkflowLedger, WorkflowRun, WorkflowStatus
 
 __all__ = [
-    "AccessMode", "ActionClass", "AuthorizationPolicy", "CanonicalEntity", "CostStatus",
-    "EntityType", "ExternalIdentifier", "HandoffEnvelope", "IdentityConfidence",
-    "InstrumentIdentity", "PermissionStatus", "PolicyDecision", "SourceLifecycle",
-    "SourceRecord", "SourceType", "WorkflowLedger", "WorkflowPlan", "WorkflowRun",
-    "WorkflowStatus", "WorkflowStep", "canonical_json", "topological_order",
-    "wallet_identifier_key",
+    "AccessMode", "ActionClass", "AdapterGateway", "AdapterRegistration", "Approval",
+    "ApprovalStore", "AuthorizationPolicy", "CanonicalEntity", "ControlledRuntime",
+    "CostStatus", "EngineAdapter", "EntityType", "ExternalIdentifier", "FreshnessProfile",
+    "HandoffEnvelope", "IdentityConfidence", "InstrumentIdentity", "PermissionStatus",
+    "PolicyDecision", "QualityEvidence", "QualityResult", "QualityStatus", "RegistryStore",
+    "ReplayV02Adapter", "RuntimeReport", "SourceLifecycle", "SourceRecord", "SourceType",
+    "Task", "TaskState", "WorkerRegistration", "WorkerRegistry", "WorkflowLedger",
+    "WorkflowPlan", "WorkflowRun", "WorkflowStatus", "WorkflowStep", "build_run_report",
+    "canonical_json", "evaluate_quality", "topological_order", "wallet_identifier_key",
 ]
