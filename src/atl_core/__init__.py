@@ -4,6 +4,7 @@ from .auth import HMACIdentityVerifier, IdentityVerifier, VerifiedPrincipal
 from .contracts import HandoffEnvelope, canonical_json
 from .executable import CancellationToken, ExecutableStep, ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
 from .governance import Approval, ApprovalStore, approval_scope
+from .integration import HandoffPublicationReport, WorkflowHandoffCoordinator
 from .monitoring import OperationalSummary, PhoneNotificationOutbox, PhoneNotificationSink, RunHealthSnapshot, WorkerHeartbeatRegistry, WorkflowMonitor
 from .recovery import RecoveryAction, RecoveryController, RecoveryDecision, RecoveryReport
 from .messaging import Delivery, DeliveryStatus, MessageBus, MessageConflict
@@ -25,7 +26,7 @@ __all__ = [
     "ApprovalStore", "AuthorizationPolicy", "CancellationToken", "CanonicalEntity", "ControlledRuntime",
     "ExecutableStep", "ExecutableWorkflow",
     "CostStatus", "EngineAdapter", "EntityType", "ExternalIdentifier", "FreshnessProfile",
-    "HandoffEnvelope", "IdentityConfidence", "InstrumentIdentity", "PermissionStatus",
+    "HandoffEnvelope", "HandoffPublicationReport", "WorkflowHandoffCoordinator", "IdentityConfidence", "InstrumentIdentity", "PermissionStatus",
     "PolicyDecision", "QualityEvidence", "QualityResult", "QualityStatus", "RegistryStore",
     "ReplayV02Adapter", "RuntimeReport", "SourceLifecycle", "SourceRecord", "SourceType",
     "Task", "TaskState", "WorkerRegistration", "WorkerRegistry", "WorkflowExecutionReport",
