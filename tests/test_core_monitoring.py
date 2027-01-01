@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta, timezone
+
+from atl_core.monitoring import PhoneNotificationOutbox, WorkflowMonitor
+from atl_core.workflow import WorkflowLedger, WorkflowStatus
+
+
+class FakeClock:
+    def __init__(self, value):
+        self.value = value
+    def __call__(self):
+        return self.value
+    def set(self, value):
+        self.value = value
+
+
+class FakePhoneSink:
+    def __init__(self):
+        self.sent = []
+    def send_phone_notification(self, notification_id, *, title, body, severity):
+        self.sent.append((notification_id, title, body, severity))
+
+
+def test_monitor_builds_run_health_snapshot_and_phone_alert(tmp_path):
+    path = str(tmp_path / "monitor.sqlite")
+    now = datetime.now(timezone.utc)
+    clock = FakeClock(now)
+    ledger = WorkflowLedger(path)
+    run = ledger.create_run("monitor-test@1.0")
+    ledger.transition(run.run_id, WorkflowStatus.RUNNING, idempotency_key="start")
+    ledger.append_event(
+        run.run_id, "task.failed",
+        {"task_id": "task-1", "attempt": 1, "error_type": "RuntimeError", "message": "synthetic failure"},
+        idempotency_key="task-1:failed:1",
+    )
+    ledger.transition(run.run_id, WorkflowStatus.FAILED, idempotency_key="failed", reason="test failure")
+    outbox = PhoneNotificationOutbox(path, clock=clock)
+    monitor = WorkflowMonitor(ledger, outbox, clock=clock)
+
+    snapshot = monitor.snapshot(run.run_id)
+    assert snapshot.status == "FAILED"
+    assert snapshot.task_state_counts["FAILED"] == 1
+    assert snapshot.failed_task_messages == ("RuntimeError: synthetic failure",)
+    assert snapshot.chain_valid is True
+
+    ids = monitor.enqueue_phone_alerts()
+    assert len(ids) == 1
+    notification = outbox.get(ids[0])
+    assert notification["channel"] == "PHONE"
+    assert notification["severity"] == "ERROR"
+    assert len(monitor.enqueue_phone_alerts()) == 1  # Same latest event is deduplicated.
+
+    sink = FakePhoneSink()
+    assert outbox.dispatch_pending(sink) == {"delivered": 1, "failed": 0}
+    assert len(sink.sent) == 1
+    assert outbox.get(ids[0])["status"] == "DELIVERED"
+    assert [event["event_type"] for event in outbox.events(ids[0])] == ["ENQUEUED", "DELIVERED"]
+    ledger.close()
+    outbox.close()
+
+
+def test_monitor_detects_stale_running_workflow_and_summarizes_status(tmp_path):
+    path = str(tmp_path / "stale.sqlite")
+    now = datetime.now(timezone.utc)
+    clock = FakeClock(now)
+    ledger = WorkflowLedger(path)
+    run = ledger.create_run("stale-test@1.0")
+    ledger.transition(run.run_id, WorkflowStatus.RUNNING, idempotency_key="start")
+    outbox = PhoneNotificationOutbox(path, clock=clock)
+    monitor = WorkflowMonitor(ledger, outbox, clock=clock)
+
+    clock.set(now + timedelta(minutes=10))
+    assert monitor.stale_runs(older_than_seconds=300) == (run.run_id,)
+    summary = monitor.summary(stale_after_seconds=300)
+    assert summary.run_count == 1
+    assert summary.status_counts["RUNNING"] == 1
+    assert summary.stale_running_run_ids == (run.run_id,)
+    ledger.close()
+    outbox.close()
+
+
+def test_phone_outbox_retries_failed_delivery_with_audited_history(tmp_path):
+    path = str(tmp_path / "phone-outbox.sqlite")
+    outbox = PhoneNotificationOutbox(path)
+    notification_id = outbox.enqueue(
+        dedupe_key="run:event:FAILED", run_id="run", severity="CRITICAL",
+        title="Workflow needs attention", body="Recovery is required",
+    )
+
+    class BrokenSink:
+        def send_phone_notification(self, notification_id, *, title, body, severity):
+            raise RuntimeError("push provider unavailable")
+
+    assert outbox.dispatch_pending(BrokenSink()) == {"delivered": 0, "failed": 1}
+    assert outbox.get(notification_id)["status"] == "FAILED"
+    outbox.retry_failed(notification_id, reason="provider restored")
+    sink = FakePhoneSink()
+    assert outbox.dispatch_pending(sink) == {"delivered": 1, "failed": 0}
+    assert outbox.get(notification_id)["status"] == "DELIVERED"
+    event_types = [event["event_type"] for event in outbox.events(notification_id)]
+    assert event_types == ["ENQUEUED", "FAILED", "RETRY_REQUESTED", "DELIVERED"]
+    outbox.close()
