@@ -38,4 +38,13 @@ jobs:
         run: python -m pip install -e .
 
       - name: Retrieve and validate Binance Vision cohort, then replay
-        run: python scripts/run_stage5_oos.py --output-dir stage5-output
+        run: |
+          set +e
+          umask 077
+          python scripts/run_stage5_oos.py --output-dir /tmp/stage5-output > /tmp/stage5-runner-output.log 2>&1
+          runner_status=$?
+          if [[ "$runner_status" -ne 0 ]]; then
+            echo "Stage 5 replay failed. Detailed diagnostics remain only in the ephemeral runner workspace; no data artifacts were uploaded."
+            exit "$runner_status"
+          fi
+          echo "Stage 5 replay completed. Raw data, event ledgers, performance metrics and hashes were not printed to workflow logs or uploaded as artifacts."
