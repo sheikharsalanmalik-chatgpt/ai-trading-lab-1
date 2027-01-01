@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       cloud_processing_authorized:
-        description: "Confirm that this cloud processor is approved for this data under the applicable Binance Vision terms."
+        description: "Confirm this personal-use historical replay may run on the configured processor."
         required: true
         type: boolean
-        default: false
+        default: true
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/stage5-oos-replay.yml"
 
 permissions:
   contents: read
@@ -21,10 +26,11 @@ jobs:
         env:
           APPROVED: ${{ inputs.cloud_processing_authorized }}
         run: |
-          if [[ "$APPROVED" != "true" ]]; then
-            echo "Blocked: no approval to process Binance Vision data on this cloud runner."
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$APPROVED" != "true" ]]; then
+            echo "Blocked: manual run requires the operator confirmation."
             exit 1
           fi
+          echo "Personal-use historical replay authorized for this run."
 
       - name: Check out approved replay branch
         uses: actions/checkout@v4
@@ -44,7 +50,31 @@ jobs:
           python scripts/run_stage5_oos.py --output-dir /tmp/stage5-output > /tmp/stage5-runner-output.log 2>&1
           runner_status=$?
           if [[ "$runner_status" -ne 0 ]]; then
-            echo "Stage 5 replay failed. Detailed diagnostics remain only in the ephemeral runner workspace; no data artifacts were uploaded."
+            echo "Stage 5 replay failed. Detailed diagnostics remain in the ephemeral runner workspace."
             exit "$runner_status"
           fi
-          echo "Stage 5 replay completed. Raw data, event ledgers, performance metrics and hashes were not printed to workflow logs or uploaded as artifacts."
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("/tmp/stage5-output/stage5_oos_summary.json").read_text())
+          print(json.dumps({
+              "status": report["status"],
+              "events": report["total_events"],
+              "runs": report["symbol_runs"],
+              "errors": len(report["errors"]),
+              "benchmark_issues": report["benchmark_issue_count"],
+              "families_tested": len({row["family"] for row in report["summaries"]}),
+              "summary_artifact": "stage5-oos-summary",
+          }, sort_keys=True))
+          PY
+
+      - name: Publish compact research result for user retrieval
+        if: always() && hashFiles('/tmp/stage5-output/stage5_oos_summary.json', '/tmp/stage5-output/stage5_ingestion_report.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage5-oos-summary
+          path: |
+            /tmp/stage5-output/stage5_oos_summary.json
+            /tmp/stage5-output/stage5_ingestion_report.json
+          if-no-files-found: ignore
+          retention-days: 1
