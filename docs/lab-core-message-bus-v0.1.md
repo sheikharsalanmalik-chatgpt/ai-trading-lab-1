@@ -15,6 +15,7 @@ Provide a common publish/subscribe handoff service so independent engines and fu
 - New subscriptions start with future messages by default. Explicit replay_from_sequence backfills retained messages from the requested sequence.
 - Matching messages create one independent delivery per consumer (fan-out).
 - Consumers claim deliveries using a worker ID and a bounded lease. Claim order follows message sequence.
+- Lease creation, expiry checks, publication timestamps and delivery audit timestamps use the bus-controlled UTC clock. Production callers cannot extend or bypass a lease by supplying their own timestamp. Tests may inject a deterministic clock at construction.
 - Acknowledgement is accepted only from the current lease owner before lease expiry.
 - Rejection schedules a retry or moves the delivery to the dead-letter queue after max_attempts.
 - Expired leases are requeued, or dead-lettered when the attempt limit has already been reached.
