@@ -95,12 +95,15 @@ class ControlledRuntime:
         idempotency_key: str,
         action: ActionClass = ActionClass.RESEARCH,
         input_payload: dict | None = None,
+        workflow_step_id: str | None = None,
     ) -> Task:
         if not all((run_id, engine_id, operation, idempotency_key)):
             raise ValueError("task identity fields required")
         payload = {} if input_payload is None else input_payload
         if not isinstance(payload, dict):
             raise ValueError("input_payload must be a JSON object")
+        if workflow_step_id is not None and (not isinstance(workflow_step_id, str) or not workflow_step_id.strip()):
+            raise ValueError("workflow_step_id must be a non-empty string when supplied")
         canonical_json(payload)
         self.ledger.get_run(run_id)
         task_id = str(uuid5(NAMESPACE_URL, run_id + ":" + idempotency_key))
@@ -116,6 +119,7 @@ class ControlledRuntime:
                 "action": action.value,
                 "state": state.value,
                 "reason": decision.reason_code,
+                "workflow_step_id": workflow_step_id,
                 "input_payload": payload,
             },
             idempotency_key=idempotency_key,
