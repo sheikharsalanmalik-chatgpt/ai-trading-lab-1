@@ -83,3 +83,51 @@ def build_walk_forward_windows(
         index += 1
         offset += step_months
     return tuple(windows)
+
+
+def build_stage5_walk_forward_windows(
+    start_utc: datetime,
+    end_utc: datetime,
+) -> tuple[WalkForwardWindow, ...]:
+    """Build the frozen Stage 5 17th-to-17th rolling 6/1/1 sequence.
+
+    The approved history anchor is midnight UTC on the 17th of a month.
+    Each fold uses six months development, one month validation, one month
+    test, and advances one month. The original month-start planner is unchanged.
+    """
+    if not isinstance(start_utc, datetime) or not isinstance(end_utc, datetime):
+        raise ValueError("walk-forward bounds must be datetime instances")
+    if start_utc.tzinfo is None or end_utc.tzinfo is None:
+        raise ValueError("walk-forward bounds must be timezone-aware UTC datetimes")
+    if start_utc.utcoffset() is None or end_utc.utcoffset() is None:
+        raise ValueError("walk-forward bounds must have a defined UTC offset")
+    if start_utc.utcoffset().total_seconds() != 0 or end_utc.utcoffset().total_seconds() != 0:
+        raise ValueError("walk-forward bounds must use UTC")
+    for value in (start_utc, end_utc):
+        if value.day != 17 or any((value.hour, value.minute, value.second, value.microsecond)):
+            raise ValueError("Stage 5 walk-forward bounds must be midnight UTC on the 17th")
+    if end_utc <= start_utc:
+        raise ValueError("walk-forward end must be after start")
+
+    windows = []
+    index = 0
+    offset = 0
+    while True:
+        dev_start = _add_months(start_utc, offset)
+        val_start = _add_months(dev_start, 6)
+        test_start = _add_months(val_start, 1)
+        test_end = _add_months(test_start, 1)
+        if test_end > end_utc:
+            break
+        windows.append(WalkForwardWindow(
+            index=index,
+            development_start_utc=dev_start.isoformat(),
+            development_end_utc_exclusive=val_start.isoformat(),
+            validation_start_utc=val_start.isoformat(),
+            validation_end_utc_exclusive=test_start.isoformat(),
+            test_start_utc=test_start.isoformat(),
+            test_end_utc_exclusive=test_end.isoformat(),
+        ))
+        index += 1
+        offset += 1
+    return tuple(windows)
