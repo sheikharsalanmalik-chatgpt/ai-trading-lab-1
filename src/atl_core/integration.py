@@ -50,10 +50,13 @@ class WorkflowHandoffCoordinator:
         if prior_callback is not None and not callable(prior_callback):
             raise TypeError("on_step_completed must be callable when supplied")
 
-        def publish_then_notify(run_id: str, step: ExecutableStep, result: dict[str, Any]) -> None:
-            self._publish_step_result(run_id, workflow, step, result)
+        def publish_then_notify(run_id: str, step: ExecutableStep, result: dict[str, Any]) -> bool:
+            message_id = self._publish_step_result(run_id, workflow, step, result)
+            if message_id is None:
+                return False
             if prior_callback is not None:
                 prior_callback(run_id, step, result)
+            return True
 
         execution = self.orchestrator.execute(
             workflow, on_step_completed=publish_then_notify, **execute_kwargs
