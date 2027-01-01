@@ -30,7 +30,7 @@ def approval_setup():
 
 def approval_token(verifier,subject_id,action,scope,subject="operator-1"):
     return verifier.issue_token(subject=subject,scopes=(approval_scope(subject_id,action,scope),),
-        lifetime_seconds=3600,auth_method="test-mfa")
+        lifetime_seconds=3600,auth_method="webauthn")
 
 def evidence(**kw):
     values=dict(evidence_id="ev-1",data_class="ohlcv",observed_at_utc="2026-12-31T23:59:00Z",
@@ -100,7 +100,10 @@ def test_approval_is_scoped_expiring_authenticated_and_append_only():
     assert item.approver=="operator-1"
     assert store.permits(subject_id="adapter-1",action="enable",scope="research-only")
     assert not store.permits(subject_id="adapter-1",action="enable",scope="live-trading")
-    assert store.get_identity_audit(item.approval_id)["auth_method"]=="test-mfa"
+    assert store.get_identity_audit(item.approval_id)["auth_method"]=="webauthn"
+    with pytest.raises(PermissionError,match="already been consumed"):
+        store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="APPROVED",
+            identity_token=token,rationale="replayed assertion",policy_version="p1")
     clock.set("2027-01-03T00:00:00Z")
     assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only")
     clock.set("2027-01-01T00:10:00Z")
