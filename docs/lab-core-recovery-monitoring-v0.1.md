@@ -29,7 +29,9 @@
 - Health snapshots report workflow status, duration, event counts, task-state counts, failures, recovery-required tasks, expired/abandoned leases and event-chain validity.
 - Operational summaries report status/task counts, average duration and stale RUNNING workflows.
 - Stale RUNNING runs and FAILED/PARTIAL/RECOVERY_REQUIRED runs can enqueue operational alerts.
-- Phone notification outbox supports deduplication, delivery/failure state, retry and append-only notification event history.
+- WorkerHeartbeatRegistry stores worker-instance heartbeats, explicit clean-stop events and bounded metadata; stale instances appear in operational summaries and can enqueue phone alerts.
+- Heartbeats are opt-in: worker processes must call the registry periodically. This is a monitoring contract, not yet an autonomous process supervisor.
+- Phone notification outbox supports deduplication, delivery/failure state, retry and append-only notification event history. Delivery is at-least-once across a crash between provider send and local acknowledgement; the phone sink must deduplicate by notification ID.
 - The outbox enforces \`channel='PHONE'\`; there is no email channel.
 
 ## Notification boundary
@@ -38,7 +40,7 @@ The outbox does not itself send a push notification. A trusted phone-notificatio
 
 ## Recovery safety boundary
 
-Python cannot safely terminate an already-running thread. If a worker times out or the process is interrupted after its durable start event, the run remains RECOVERY_REQUIRED until an operator or recovery controller establishes that replay is safe. A \`replay_safe\` flag is a trusted worker declaration, not a proof; it must only be set for local, idempotent, side-effect-free work.
+Python cannot safely terminate an already-running thread. If a worker times out or the process is interrupted after its durable start event, the run remains RECOVERY_REQUIRED until an operator or recovery controller establishes that replay is safe. No OS-level process supervisor or automatic worker restart is included; stale heartbeat detection only reports missing worker signals. A \`replay_safe\` flag is a trusted worker declaration, not a proof; it must only be set for local, idempotent, side-effect-free work.
 
 SQLite remains the single-host shared-file backend from Step 4. No distributed worker supervisor, multi-host lease service, process sandbox, real model/agent loop, live exchange connection or trading execution is activated.
 
