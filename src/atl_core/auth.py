@@ -127,6 +127,8 @@ class HMACIdentityVerifier:
             signature = _decode(supplied_signature)
         except Exception as exc:
             raise PermissionError("identity assertion encoding is invalid") from exc
+        if not isinstance(payload, dict):
+            raise PermissionError("identity assertion payload must be an object")
         expected = hmac.new(self._secret, encoded.encode("ascii"), hashlib.sha256).digest()
         if not hmac.compare_digest(signature, expected):
             raise PermissionError("identity assertion signature is invalid")
