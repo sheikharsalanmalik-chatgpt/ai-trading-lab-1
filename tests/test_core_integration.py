@@ -191,3 +191,47 @@ def test_external_execution_remains_blocked_across_workflow_and_handoff_boundary
     ledger.close()
     bus.close()
     outbox.close()
+
+def test_handoff_publication_retry_is_idempotent_and_does_not_duplicate_messages(tmp_path):
+    database = str(tmp_path / "atl-handoff-retry.sqlite")
+    ledger, bus, workers, runtime, outbox, monitor = build_core(database)
+    workers.register(WorkerRegistration(
+        "research", "summarize", ActionClass.RESEARCH,
+        lambda payload, key: {"summary": "ready"}, replay_safe=True,
+    ))
+    bus.subscribe("retry-consumer", record_types=("workflow_step_result", "workflow_run_summary"))
+    workflow = ExecutableWorkflow("retry-publication", "1.0", (
+        ExecutableStep("one", "research", "summarize"),
+    ))
+    execution = WorkflowOrchestrator(runtime).execute(workflow)
+
+    class FailOnceBus:
+        def __init__(self, inner):
+            self.inner = inner
+            self.fail = True
+        def publish(self, envelope, *, idempotency_key):
+            if self.fail and envelope.record_type == "workflow_step_result":
+                self.fail = False
+                raise RuntimeError("synthetic bus interruption")
+            return self.inner.publish(envelope, idempotency_key=idempotency_key)
+
+    first = WorkflowHandoffCoordinator(
+        WorkflowOrchestrator(runtime), FailOnceBus(bus)
+    ).publish_report(workflow, execution)
+    assert first.failed_step_ids == ("one",)
+    assert first.summary_published is True
+
+    retry = WorkflowHandoffCoordinator(
+        WorkflowOrchestrator(runtime), bus
+    ).publish_report(workflow, execution)
+    assert retry.failed_step_ids == ()
+    assert retry.summary_published is True
+    deliveries = bus.claim("retry-consumer", worker_id="consumer", limit=10)
+    assert len(deliveries) == 2
+    assert {item.envelope.record_type for item in deliveries} == {
+        "workflow_step_result", "workflow_run_summary"
+    }
+    assert ledger.verify_chain(execution.run_id)
+    ledger.close()
+    bus.close()
+    outbox.close()
