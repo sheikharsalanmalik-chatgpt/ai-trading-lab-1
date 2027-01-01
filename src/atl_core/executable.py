@@ -258,8 +258,19 @@ class WorkflowOrchestrator:
                     states[item.step.step_id] = "COMPLETED"
                     if on_step_completed is not None:
                         try:
-                            on_step_completed(run_id, item.step, result)
+                            callback_result = on_step_completed(run_id, item.step, result)
+                            if callback_result is False:
+                                states[item.step.step_id] = "RECOVERY_REQUIRED"
+                                self.ledger.append_event(
+                                    run_id, "workflow.step_handoff_failed",
+                                    {"step_id": item.step.step_id, "reason": "completion handoff was not durably published"},
+                                    idempotency_key=(
+                                        f"orchestrator:{workflow.workflow_id}:{item.step.step_id}:"
+                                        f"handoff-failed:{item.prepared.attempt}"
+                                    ),
+                                )
                         except Exception as exc:
+                            states[item.step.step_id] = "RECOVERY_REQUIRED"
                             self.ledger.append_event(
                                 run_id, "workflow.step_callback_failed",
                                 {"step_id": item.step.step_id, "error_type": type(exc).__name__,
