@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import hashlib
+import json
 
 from atl_core.adapters import AdapterGateway, AdapterRegistration, ReplayV02Adapter
 from atl_core.auth import HMACIdentityVerifier
@@ -77,7 +78,7 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     first_events = bus.delivery_events("reporting-consumer", next(
         event["message_id"] for event in ledger.events(report.run_id)
         if event["event_type"] == "handoff.published" and
-        __import__("json").loads(event["payload_json"]).get("step_id") == "research"
+        json.loads(event["payload_json"]).get("step_id") == "research"
     ))
     assert any(event["event_type"] == "DELIVERY_ACKNOWLEDGED" for event in first_events)
     assert ledger.verify_chain(report.run_id)
