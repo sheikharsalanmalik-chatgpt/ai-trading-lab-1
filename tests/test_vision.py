@@ -114,5 +114,68 @@ class VisionArchiveTests(unittest.TestCase):
         self.assertEqual(missing, ())
 
 
+
+    def test_history_sidecar_preflight_uses_monthly_when_valid(self):
+        from datetime import datetime, timezone
+        from atl_replay.vision import check_history_archive_sidecars
+
+        start = int(datetime(2026, 12, 30, tzinfo=timezone.utc).timestamp() * 1000)
+        end = int(datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        monthly = "https://data.binance.vision/data/spot/monthly/klines/TESTUSDT/1h/TESTUSDT-1h-2026-12.zip"
+        requested = []
+        report = check_history_archive_sidecars(
+            start, end, "2027-01-02T00:00:00Z",
+            symbols=("TESTUSDT",), intervals=("1h",),
+            archive_fetcher=lambda url: requested.append(url) or (b"a" * 64 if url == monthly + ".CHECKSUM" else None),
+            request_spacing_seconds=0,
+        )
+        self.assertEqual(report["status"], "READY_FOR_ARCHIVE_INGESTION_PREFLIGHT_ONLY")
+        self.assertEqual(report["monthly_sidecars_checked"], 1)
+        self.assertEqual(report["daily_sidecars_checked"], 0)
+        self.assertEqual(requested, [monthly + ".CHECKSUM"])
+        self.assertFalse(report["candle_archives_downloaded"])
+
+    def test_history_sidecar_preflight_falls_back_to_daily_when_monthly_missing(self):
+        from datetime import datetime, timezone
+        from atl_replay.vision import check_history_archive_sidecars
+
+        start = int(datetime(2026, 12, 30, tzinfo=timezone.utc).timestamp() * 1000)
+        end = int(datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        requested = []
+        def fetch(url):
+            requested.append(url)
+            return None if "/monthly/" in url else b"b" * 64
+
+        report = check_history_archive_sidecars(
+            start, end, "2027-01-02T00:00:00Z",
+            symbols=("TESTUSDT",), intervals=("1h",),
+            archive_fetcher=fetch,
+            request_spacing_seconds=0,
+        )
+        self.assertEqual(report["monthly_sidecars_checked"], 1)
+        self.assertEqual(report["daily_sidecars_checked"], 2)
+        self.assertEqual(report["sidecars_expected"], 2)
+        self.assertEqual(report["sidecars_available_and_valid"], 2)
+        self.assertEqual(report["sidecars_missing_or_invalid"], 0)
+        self.assertEqual(report["status"], "READY_FOR_ARCHIVE_INGESTION_PREFLIGHT_ONLY")
+        self.assertEqual(report["monthly_fallbacks"][0]["reason"], "monthly_checksum_not_published_fallback_to_daily")
+        self.assertTrue(all("/daily/" in url for url in requested[1:]))
+
+    def test_history_sidecar_preflight_rejects_invalid_digest(self):
+        from datetime import datetime, timezone
+        from atl_replay.vision import check_history_archive_sidecars
+
+        start = int(datetime(2026, 12, 30, tzinfo=timezone.utc).timestamp() * 1000)
+        end = int(datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        report = check_history_archive_sidecars(
+            start, end, "2027-01-02T00:00:00Z",
+            symbols=("TESTUSDT",), intervals=("1h",),
+            archive_fetcher=lambda url: b"not-a-sha256",
+            request_spacing_seconds=0,
+        )
+        self.assertEqual(report["sidecars_missing_or_invalid"], 1)
+        self.assertEqual(report["missing_or_invalid"][0]["reason"], "invalid_checksum_sidecar")
+
+
 if __name__ == "__main__":
     unittest.main()

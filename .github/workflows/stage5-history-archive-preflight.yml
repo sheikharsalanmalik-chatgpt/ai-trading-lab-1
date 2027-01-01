@@ -1,0 +1,55 @@
+name: Stage 5 historical archive sidecar preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_spacing_seconds:
+        description: "Delay between checksum requests"
+        required: true
+        type: string
+        default: "0.2"
+  push:
+    branches:
+      - main
+    paths:
+      - "src/atl_replay/vision.py"
+      - "scripts/preflight_stage5_history_archives.py"
+      - ".github/workflows/stage5-history-archive-preflight.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  history-archive-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install replay package
+        run: python -m pip install -e .
+
+      - name: Check monthly and daily checksum sidecars only
+        run: |
+          python scripts/preflight_stage5_history_archives.py \
+            --request-spacing-seconds "${{ inputs.request_spacing_seconds || '0.2' }}" \
+            --output /tmp/stage5_history_archive_preflight.json
+
+      - name: Confirm no candle data was downloaded or replayed
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("/tmp/stage5_history_archive_preflight.json").read_text())
+          assert report["candle_archives_downloaded"] is False
+          assert report["market_data_ingested"] is False
+          assert report["replay_executed"] is False
+          assert report["sidecars_missing_or_invalid"] == 0
+          print("Historical checksum-sidecar preflight passed; no candle data was downloaded.")
+          PY
