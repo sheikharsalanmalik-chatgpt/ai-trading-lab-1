@@ -8,9 +8,9 @@ This is an availability preflight only. It does not download candle ZIP archives
 
 ## Local run
 
-\`\`\`bash
+```bash
 python scripts/preflight_stage5_archives.py --final-day 2026-12-31 --output stage5_archive_preflight.json
-\`\`\`
+```
 
 The default request spacing is 0.2 seconds. The script reports each missing, invalid or failed sidecar and writes a metadata-only JSON report.
 
