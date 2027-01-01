@@ -16,7 +16,6 @@ on:
       - "scripts/run_stage5_walkforward.py"
       - "src/atl_replay/walkforward.py"
       - "src/atl_replay/signals.py"
-      - "src/atl_replay/execution.py"
 
 permissions:
   contents: read
