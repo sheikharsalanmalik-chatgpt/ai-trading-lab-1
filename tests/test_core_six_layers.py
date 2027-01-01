@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from dataclasses import replace
 import pytest
 from atl_core.quality import FreshnessProfile, QualityEvidence, QualityStatus, evaluate_quality
 from atl_core.registry import AccessMode, CostStatus, PermissionStatus, SourceLifecycle, SourceRecord, SourceType
@@ -6,7 +7,7 @@ from atl_core.persistence import RegistryStore
 from atl_core.governance import ApprovalStore
 from atl_core.workflow import WorkflowLedger
 from atl_core.policy import AuthorizationPolicy, ActionClass
-from atl_core.runtime import ControlledRuntime, TaskState, WorkerRegistry, WorkerRegistration
+from atl_core.runtime import ControlledRuntime, Task, TaskState, WorkerRegistry, WorkerRegistration
 from atl_core.observability import build_run_report
 from atl_core.adapters import AdapterGateway, AdapterRegistration, ReplayV02Adapter
 from atl_core.contracts import HandoffEnvelope
@@ -178,6 +179,30 @@ def test_registry_refuses_evidence_from_unapproved_or_paid_unapproved_sources():
         adapter_id="paid-adapter",adapter_version="1.0",cost_approved=False)
     store.put_source(paid)
     with pytest.raises(PermissionError): store.add_evidence(evidence(source_id="paid"),intended_use="research")
+
+def test_unknown_cost_and_paid_access_fail_closed():
+    unknown=replace(source(),cost_status=CostStatus.UNKNOWN)
+    assert not unknown.permits(data_class="ohlcv",intended_use="research")
+    paid_access=replace(source(),access_mode=AccessMode.PAID,cost_status=CostStatus.FREE)
+    assert not paid_access.permits(data_class="ohlcv",intended_use="research")
+    store=RegistryStore()
+    store.put_source(unknown)
+    with pytest.raises(PermissionError):
+        store.add_evidence(evidence(),intended_use="research")
+
+def test_runtime_rejects_forged_or_mismatched_task_objects():
+    ledger=WorkflowLedger()
+    run=ledger.create_run("test")
+    workers=WorkerRegistry()
+    workers.register(WorkerRegistration("research","summarize",ActionClass.RESEARCH,lambda payload,key: {"ok":True}))
+    runtime=ControlledRuntime(ledger,AuthorizationPolicy(),workers)
+    forged=Task("forged-id",run.run_id,"research","summarize",TaskState.ACCEPTED,"forged-key",ActionClass.RESEARCH)
+    with pytest.raises(PermissionError,match="identity"):
+        runtime.execute(forged,{})
+    submitted=runtime.submit(run_id=run.run_id,engine_id="research",operation="summarize",idempotency_key="real-key")
+    mismatched=replace(submitted,operation="different-operation")
+    with pytest.raises(PermissionError,match="durable submission"):
+        runtime.execute(mismatched,{})
 
 def test_retrieval_freshness_is_optional_and_explicit_per_profile():
     p=FreshnessProfile("ohlcv-strict","ohlcv",300,max_retrieval_age_seconds=20)
