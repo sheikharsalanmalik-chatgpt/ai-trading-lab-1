@@ -3,19 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-from typing import Callable
 from uuid import uuid4
-from datetime import datetime, timezone, timedelta
 
 from .contracts import HandoffEnvelope
 from .executable import ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
 from .messaging import MessageBus
-
-
-def _utc(value: datetime) -> str:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() != timedelta(0):
-        raise ValueError("integration clock must return an explicitly UTC datetime")
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _event_id(identity: str) -> str:
@@ -43,14 +35,12 @@ class WorkflowHandoffCoordinator:
         bus: MessageBus,
         *,
         schema_version: str = "1.0",
-        clock: Callable[[], datetime] | None = None,
     ) -> None:
         if not isinstance(schema_version, str) or not schema_version.strip():
             raise ValueError("schema_version is required")
         self.orchestrator = orchestrator
         self.bus = bus
         self.schema_version = schema_version
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def execute_and_publish(self, workflow: ExecutableWorkflow, **execute_kwargs) -> HandoffPublicationReport:
         execution = self.orchestrator.execute(workflow, **execute_kwargs)
@@ -128,7 +118,6 @@ class WorkflowHandoffCoordinator:
                 "workflow_status": execution.status.value,
                 "task_states": execution.task_states,
                 "completed_step_ids": [step.step_id for step in workflow.steps if step.step_id in execution.results],
-                "publication_failures": sorted(failed),
             },
             lineage_refs=tuple(step_event_ids),
             deduplication_key=summary_identity,
