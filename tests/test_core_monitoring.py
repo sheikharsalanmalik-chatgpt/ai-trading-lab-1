@@ -119,3 +119,31 @@ def test_workflow_activity_refreshes_stale_run_clock(tmp_path):
     assert monitor.stale_runs(older_than_seconds=60) == ()
     outbox.close()
     ledger.close()
+
+def test_manual_review_is_reported_as_outstanding_recovery_work(tmp_path):
+    path = str(tmp_path / "manual-review.sqlite")
+    ledger = WorkflowLedger(path)
+    run = ledger.create_run("manual-review@1.0")
+    ledger.transition(run.run_id, WorkflowStatus.RUNNING, idempotency_key="start")
+    ledger.append_event(
+        run.run_id, "task.submitted",
+        {"task_id": "task-manual", "engine_id": "research", "operation": "unsafe",
+         "state": "ACCEPTED", "action": "RESEARCH", "input_payload": {}, "workflow_step_id": "one"},
+        idempotency_key="submit-manual",
+    )
+    ledger.append_event(
+        run.run_id, "recovery.decision",
+        {"task_id": "task-manual", "step_id": "one", "action": "MANUAL_REVIEW",
+         "reason": "worker replay safety is unknown"},
+        idempotency_key="manual-review-decision",
+    )
+    ledger.transition(run.run_id, WorkflowStatus.RECOVERY_REQUIRED, idempotency_key="recovery-required")
+    from atl_core.observability import build_run_report
+    report = build_run_report(ledger, run.run_id)
+    assert report.task_states["MANUAL_REVIEW"] == 1
+    assert report.outstanding_task_ids == ("task-manual",)
+    outbox = PhoneNotificationOutbox(path)
+    summary = WorkflowMonitor(ledger, outbox).summary()
+    assert summary.recovery_required_task_count == 1
+    outbox.close()
+    ledger.close()
