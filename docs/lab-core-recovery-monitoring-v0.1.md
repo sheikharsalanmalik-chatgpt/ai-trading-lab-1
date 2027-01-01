@@ -44,6 +44,9 @@ Python cannot safely terminate an already-running thread. If a worker times out 
 
 SQLite remains the single-host shared-file backend from Step 4. No distributed worker supervisor, multi-host lease service, process sandbox, real model/agent loop, live exchange connection or trading execution is activated.
 
-## Verification required
+## Verification completed
 
-Failure-injection tests must cover started-without-completion, replay-safe recovery, manual review for non-replay-safe workers, never-started task resumption, dependency-aware resubmission, repeated recovery correlation, stale-run detection, health summaries, phone-only notification deduplication, failed delivery/retry and the full repository CI suite.
+- GitHub Actions PR validation run 53199314389: **156 tests passed**; Stage 5 CLI help smoke check passed.
+- Coverage includes started-without-completion, replay-safe recovery, manual review for non-replay-safe workers, never-started task resumption, dependency-aware resubmission, repeated recovery correlation, stale-run detection, worker-heartbeat freshness, health summaries, phone-only notification deduplication and failed delivery/retry.
+- Latest verified PR head: `a1da7910e8d4097017a1d54e7f0894153dade505`.
+- PR #10 is open, draft, mergeable, unmerged and undeployed.
