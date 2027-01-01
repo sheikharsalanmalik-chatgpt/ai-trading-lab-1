@@ -178,7 +178,10 @@ def fetch_vision_archive(
         return None
     checksum_payload = archive_fetcher(url + ".CHECKSUM")
     if checksum_payload is None:
-        raise BinanceRetrievalError(f"missing checksum file for archive: {url}")
+        # An archive without its checksum sidecar is not trusted. Returning
+        # None lets monthly ingestion use the daily-archive fallback; missing
+        # daily checksums remain recorded as missing coverage.
+        return None
     try:
         expected = checksum_payload.decode("utf-8").strip().split()[0].lower()
     except Exception as exc:
