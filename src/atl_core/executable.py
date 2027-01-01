@@ -10,6 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from threading import Event
+import math
 import time
 from typing import Any
 
@@ -43,6 +44,7 @@ class ExecutableStep:
         if self.timeout_seconds is not None and (
             not isinstance(self.timeout_seconds, (int, float))
             or isinstance(self.timeout_seconds, bool)
+            or not math.isfinite(float(self.timeout_seconds))
             or self.timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be positive when supplied")
@@ -123,9 +125,14 @@ class WorkflowOrchestrator:
     ) -> WorkflowExecutionReport:
         if not isinstance(workflow, ExecutableWorkflow):
             raise TypeError("workflow must be an ExecutableWorkflow")
+        if run_id is not None and (not isinstance(run_id, str) or not run_id.strip()):
+            raise ValueError("run_id must be a non-empty string when supplied")
+        if cancellation is not None and not isinstance(cancellation, CancellationToken):
+            raise TypeError("cancellation must be a CancellationToken")
         if timeout_seconds is not None and (
             not isinstance(timeout_seconds, (int, float))
             or isinstance(timeout_seconds, bool)
+            or not math.isfinite(float(timeout_seconds))
             or timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be positive when supplied")
