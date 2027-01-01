@@ -252,6 +252,143 @@ class PhoneNotificationOutbox:
         ]
 
 
+class WorkerHeartbeatRegistry:
+    """Durable worker-instance heartbeat registry; workers must call heartbeat periodically."""
+
+    def __init__(self, database: str = ":memory:", *, clock: Callable[[], datetime] | None = None):
+        self._lock = new_lock()
+        self.db = open_sqlite(database)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS atl_worker_heartbeats(
+            worker_id TEXT NOT NULL,
+            instance_id TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('RUNNING','STOPPED')),
+            last_seen_at_utc TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            PRIMARY KEY(worker_id,instance_id)
+        );
+        CREATE TABLE IF NOT EXISTS atl_worker_heartbeat_events(
+            event_id TEXT PRIMARY KEY,
+            worker_id TEXT NOT NULL,
+            instance_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS worker_heartbeat_events_no_update
+            BEFORE UPDATE ON atl_worker_heartbeat_events
+            BEGIN SELECT RAISE(ABORT,'worker heartbeat events are append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS worker_heartbeat_events_no_delete
+            BEFORE DELETE ON atl_worker_heartbeat_events
+            BEGIN SELECT RAISE(ABORT,'worker heartbeat events are append-only'); END;
+        """)
+        self.db.commit()
+        record_schema_version(
+            self.db, component="worker_heartbeat_registry", version=1,
+            description="durable worker-instance heartbeat state and append-only events",
+        )
+
+    def _now(self) -> str:
+        return _utc(self.clock()).isoformat().replace("+00:00", "Z")
+
+    @serialized
+    def close(self) -> None:
+        self.db.close()
+
+    @serialized
+    def heartbeat(
+        self, worker_id: str, instance_id: str, *, metadata: dict | None = None
+    ) -> None:
+        if not all(isinstance(value, str) and value.strip() for value in (worker_id, instance_id)):
+            raise ValueError("worker_id and instance_id are required")
+        metadata = metadata or {}
+        if not isinstance(metadata, dict):
+            raise ValueError("worker heartbeat metadata must be an object")
+        encoded = json.dumps(metadata, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if len(encoded.encode("utf-8")) > 16 * 1024:
+            raise ValueError("worker heartbeat metadata exceeds 16 KiB")
+        now = self._now()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            previous = self.db.execute(
+                "SELECT status FROM atl_worker_heartbeats WHERE worker_id=? AND instance_id=?",
+                (worker_id, instance_id),
+            ).fetchone()
+            self.db.execute("""
+                INSERT INTO atl_worker_heartbeats
+                    (worker_id,instance_id,status,last_seen_at_utc,metadata_json)
+                VALUES(?,?,'RUNNING',?,?)
+                ON CONFLICT(worker_id,instance_id) DO UPDATE SET
+                    status='RUNNING',last_seen_at_utc=excluded.last_seen_at_utc,
+                    metadata_json=excluded.metadata_json
+            """, (worker_id, instance_id, now, encoded))
+            event_type = "STARTED" if previous is None or previous["status"] == "STOPPED" else "HEARTBEAT"
+            self.db.execute("""
+                INSERT INTO atl_worker_heartbeat_events
+                    (event_id,worker_id,instance_id,event_type,payload_json,created_at_utc)
+                VALUES(?,?,?,?,?,?)
+            """, (str(uuid4()), worker_id, instance_id, event_type, encoded, now))
+
+    @serialized
+    def mark_stopped(self, worker_id: str, instance_id: str, *, reason: str) -> None:
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("stop reason is required")
+        now = self._now()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            cursor = self.db.execute("""
+                UPDATE atl_worker_heartbeats SET status='STOPPED',last_seen_at_utc=?
+                WHERE worker_id=? AND instance_id=? AND status='RUNNING'
+            """, (now, worker_id, instance_id))
+            if cursor.rowcount == 0:
+                raise KeyError(f"running worker instance not found: {worker_id}/{instance_id}")
+            self.db.execute("""
+                INSERT INTO atl_worker_heartbeat_events
+                    (event_id,worker_id,instance_id,event_type,payload_json,created_at_utc)
+                VALUES(?,?,?,'STOPPED',?,?)
+            """, (str(uuid4()), worker_id, instance_id,
+                  json.dumps({"reason": reason}, sort_keys=True), now))
+
+    @serialized
+    def stale_instances(self, *, older_than_seconds: float = 60) -> list[dict]:
+        if (
+            not isinstance(older_than_seconds, (int, float))
+            or isinstance(older_than_seconds, bool)
+            or not math.isfinite(float(older_than_seconds))
+            or older_than_seconds <= 0
+        ):
+            raise ValueError("older_than_seconds must be a finite positive number")
+        now = _utc(self.clock())
+        rows = self.db.execute("""
+            SELECT worker_id,instance_id,status,last_seen_at_utc,metadata_json
+            FROM atl_worker_heartbeats WHERE status='RUNNING'
+            ORDER BY last_seen_at_utc
+        """).fetchall()
+        result = []
+        for row in rows:
+            age = (now - _parse(row["last_seen_at_utc"])).total_seconds()
+            if age >= older_than_seconds:
+                result.append({
+                    "worker_id": row["worker_id"], "instance_id": row["instance_id"],
+                    "status": row["status"], "last_seen_at_utc": row["last_seen_at_utc"],
+                    "age_seconds": age, "metadata": json.loads(row["metadata_json"]),
+                })
+        return result
+
+    @serialized
+    def list_instances(self) -> list[dict]:
+        rows = self.db.execute("""
+            SELECT worker_id,instance_id,status,last_seen_at_utc,metadata_json
+            FROM atl_worker_heartbeats ORDER BY worker_id,instance_id
+        """).fetchall()
+        return [{
+            "worker_id": row["worker_id"], "instance_id": row["instance_id"],
+            "status": row["status"], "last_seen_at_utc": row["last_seen_at_utc"],
+            "metadata": json.loads(row["metadata_json"]),
+        } for row in rows]
+
+
 class WorkflowMonitor:
     """Health snapshots, stale-run detection and phone-only alert generation."""
 
