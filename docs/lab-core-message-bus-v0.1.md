@@ -47,3 +47,12 @@ Synthetic tests cover fan-out/filtering, idempotent publication, changed-content
 - No change to frozen Stage 5 experiment definitions, historical data, strategy rules or Rapid Gainers Scanner.
 - PR #5 and #6 remain unmerged. This increment is stacked on PR #6 and remains a draft pending review.
 - No production database, paid provider, notification delivery, broker/exchange connection, paper-trading activation or live execution is authorized.
+
+
+## Step 2 verification checkpoint — 2 Jan 2027
+
+- The bus clock is controlled by the service, not by producer/consumer-supplied timestamps. A deterministic UTC clock can be injected only by trusted construction code for tests.
+- Regression tests cover the full message lifecycle and reject malformed subscription filters and non-UTC clock configuration.
+- GitHub Actions run [53191559675](https://github.com/sheikharsalanmalik-chatgpt/ai-trading-lab-1/actions/runs/53191559675) completed successfully: **125 tests passed**; the Stage 5 CLI help smoke check passed.
+- Synthetic producer/consumer tests demonstrate fan-out, retrieval, idempotent publish, acknowledgement, retry, lease expiry and dead-letter handling.
+- No existing engine or agent is connected to the bus yet. Engine-by-engine integration and full workflow validation remain in Step 6.
