@@ -272,7 +272,7 @@ def main() -> int:
         "folds": [asdict(window) for window in windows],
         "symbol_runs_total_across_folds": total_symbol_runs,
         "fold_event_rows_including_overlapping_dev_validation": len(ledger_rows),
-        "unique_test_events": len(all_test_events),
+        "test_event_rows_across_variants": len(all_test_events),
         "maturity_pending_events_across_folds": all_pending,
         "benchmark_issue_count": benchmark_issues,
         "errors": all_errors,
@@ -291,7 +291,7 @@ def main() -> int:
     print(json.dumps({
         "status": status,
         "folds": len(windows),
-        "unique_test_events": len(all_test_events),
+        "test_event_rows_across_variants": len(all_test_events),
         "fold_event_rows": len(ledger_rows),
         "runs": total_symbol_runs,
         "pending": all_pending,
