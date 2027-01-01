@@ -204,6 +204,138 @@ def _day_range(start: date, end_inclusive: date):
         current += timedelta(days=1)
 
 
+def check_history_archive_sidecars(
+    start_ms: int,
+    end_ms: int,
+    retrieved_at_utc: str,
+    *,
+    symbols: Sequence[str] = FROZEN_COHORT,
+    intervals: Sequence[str] = ("1h", "4h"),
+    archive_fetcher: Callable[[str], bytes | None] = download_archive_bytes,
+    request_spacing_seconds: float = 0.2,
+    sleep=time.sleep,
+) -> dict:
+    """Check required monthly/daily checksum sidecars without downloading ZIPs.
+
+    Completed months use a valid monthly sidecar when available. If the monthly
+    sidecar is unpublished, the requested daily sidecars for that month are
+    checked as the ingestion fallback. This checks sidecar availability/format
+    only; ZIP integrity and candle coverage remain separate gates.
+    """
+    if start_ms < 0 or end_ms <= start_ms:
+        raise ValueError("invalid history time range")
+    try:
+        retrieved_at = datetime.fromisoformat(retrieved_at_utc.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise ValueError("retrieved_at_utc must be valid ISO-8601") from exc
+    if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must include an explicit UTC offset")
+    if not isinstance(request_spacing_seconds, (int, float)) or isinstance(request_spacing_seconds, bool) or not math.isfinite(float(request_spacing_seconds)) or request_spacing_seconds < 0:
+        raise ValueError("request_spacing_seconds must be nonnegative")
+    symbol_list = tuple(symbols)
+    interval_list = tuple(intervals)
+    if not symbol_list or len(set(symbol_list)) != len(symbol_list):
+        raise ValueError("symbols must be a nonempty unique sequence")
+    if not interval_list or len(set(interval_list)) != len(interval_list) or any(x not in INTERVAL_MS for x in interval_list):
+        raise ValueError("intervals must be a nonempty unique sequence of supported intervals")
+
+    start_dt = datetime.fromtimestamp(start_ms / 1000, timezone.utc)
+    end_dt = datetime.fromtimestamp((end_ms - 1) / 1000, timezone.utc)
+    retrieval_time_ms = int(retrieved_at.astimezone(timezone.utc).timestamp() * 1000)
+    missing_or_invalid = []
+    checked_monthly = 0
+    checked_daily = 0
+    request_index = 0
+
+    def check_sidecar(url: str, symbol: str, interval: str, archive_kind: str) -> bool:
+        nonlocal request_index
+        if request_index and request_spacing_seconds:
+            sleep(request_spacing_seconds)
+        request_index += 1
+        try:
+            payload = archive_fetcher(url + ".CHECKSUM")
+            if payload is None:
+                missing_or_invalid.append({
+                    "symbol": symbol, "interval": interval, "archive_kind": archive_kind,
+                    "url": url + ".CHECKSUM", "reason": "checksum_not_published",
+                })
+                return False
+            parts = payload.decode("utf-8").strip().split()
+            digest = parts[0] if parts else ""
+            if len(digest) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digest):
+                missing_or_invalid.append({
+                    "symbol": symbol, "interval": interval, "archive_kind": archive_kind,
+                    "url": url + ".CHECKSUM", "reason": "invalid_checksum_sidecar",
+                })
+                return False
+            return True
+        except Exception as exc:
+            missing_or_invalid.append({
+                "symbol": symbol, "interval": interval, "archive_kind": archive_kind,
+                "url": url + ".CHECKSUM", "reason": f"probe_error:{type(exc).__name__}:{exc}",
+            })
+            return False
+
+    for symbol in symbol_list:
+        for interval in interval_list:
+            current_month = _month_start(start_dt.date())
+            last_month = _month_start(end_dt.date())
+            while current_month <= last_month:
+                next_month = _next_month(current_month)
+                month_end_ms = int(datetime.combine(next_month, datetime.min.time(), timezone.utc).timestamp() * 1000)
+                month_start_ms = int(datetime.combine(current_month, datetime.min.time(), timezone.utc).timestamp() * 1000)
+                monthly_url = (
+                    f"{BASE_URL}/monthly/klines/{symbol}/{interval}/"
+                    f"{symbol}-{interval}-{current_month:%Y-%m}.zip"
+                )
+                use_monthly = month_end_ms <= retrieval_time_ms
+                monthly_ok = False
+                if use_monthly:
+                    checked_monthly += 1
+                    monthly_ok = check_sidecar(monthly_url, symbol, interval, "monthly")
+                    if monthly_ok:
+                        current_month = next_month
+                        continue
+                    # A missing monthly sidecar is the same fallback condition
+                    # used for an unpublished monthly archive. An invalid or
+                    # failed probe remains recorded and cannot be hidden by fallback.
+                    last_issue = missing_or_invalid[-1] if missing_or_invalid else {}
+                    if last_issue.get("reason") != "checksum_not_published":
+                        current_month = next_month
+                        continue
+
+                day_start = max(current_month, start_dt.date())
+                day_end = min(next_month - timedelta(days=1), end_dt.date())
+                for day in _day_range(day_start, day_end):
+                    daily_url = (
+                        f"{BASE_URL}/daily/klines/{symbol}/{interval}/"
+                        f"{symbol}-{interval}-{day:%Y-%m-%d}.zip"
+                    )
+                    checked_daily += 1
+                    check_sidecar(daily_url, symbol, interval, "daily")
+                current_month = next_month
+
+    expected = checked_monthly + checked_daily
+    return {
+        "schema_version": "stage5-history-archive-preflight-v0.1",
+        "history_start_utc": start_dt.isoformat(),
+        "history_end_exclusive_utc": datetime.fromtimestamp(end_ms / 1000, timezone.utc).isoformat(),
+        "retrieved_at_utc": retrieved_at.astimezone(timezone.utc).isoformat(),
+        "symbols": list(symbol_list),
+        "intervals": list(interval_list),
+        "monthly_sidecars_checked": checked_monthly,
+        "daily_sidecars_checked": checked_daily,
+        "sidecars_expected": expected,
+        "sidecars_available_and_valid": expected - len(missing_or_invalid),
+        "sidecars_missing_or_invalid": len(missing_or_invalid),
+        "missing_or_invalid": missing_or_invalid,
+        "candle_archives_downloaded": False,
+        "market_data_ingested": False,
+        "replay_executed": False,
+        "status": "READY_FOR_ARCHIVE_INGESTION_PREFLIGHT_ONLY" if not missing_or_invalid else "BLOCKED_HISTORY_ARCHIVES_NOT_READY",
+    }
+
+
 def fetch_vision_history(
     symbol: str,
     interval: str,
