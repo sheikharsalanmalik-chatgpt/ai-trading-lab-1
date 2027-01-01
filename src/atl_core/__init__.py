@@ -1,6 +1,7 @@
 """AI Trading Lab shared control-plane foundations, v0.1."""
 from .adapters import AdapterGateway, AdapterRegistration, EngineAdapter, ReplayV02Adapter
 from .contracts import HandoffEnvelope, canonical_json
+from .executable import CancellationToken, ExecutableStep, ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
 from .governance import Approval, ApprovalStore
 from .messaging import Delivery, DeliveryStatus, MessageBus, MessageConflict
 from .identity import CanonicalEntity, EntityType, ExternalIdentifier, IdentityConfidence, InstrumentIdentity, wallet_identifier_key
@@ -15,12 +16,14 @@ from .workflow import WorkflowLedger, WorkflowRun, WorkflowStatus
 
 __all__ = [
     "AccessMode", "ActionClass", "AdapterGateway", "AdapterRegistration", "Approval",
-    "ApprovalStore", "AuthorizationPolicy", "CanonicalEntity", "ControlledRuntime",
+    "ApprovalStore", "AuthorizationPolicy", "CancellationToken", "CanonicalEntity", "ControlledRuntime",
+    "ExecutableStep", "ExecutableWorkflow",
     "CostStatus", "EngineAdapter", "EntityType", "ExternalIdentifier", "FreshnessProfile",
     "HandoffEnvelope", "IdentityConfidence", "InstrumentIdentity", "PermissionStatus",
     "PolicyDecision", "QualityEvidence", "QualityResult", "QualityStatus", "RegistryStore",
     "ReplayV02Adapter", "RuntimeReport", "SourceLifecycle", "SourceRecord", "SourceType",
-    "Task", "TaskState", "WorkerRegistration", "WorkerRegistry", "WorkflowLedger",
+    "Task", "TaskState", "WorkerRegistration", "WorkerRegistry", "WorkflowExecutionReport",
+    "WorkflowOrchestrator", "WorkflowLedger",
     "WorkflowPlan", "WorkflowRun", "WorkflowStatus", "WorkflowStep", "build_run_report",
     "canonical_json", "evaluate_quality", "topological_order", "wallet_identifier_key",
 ]
