@@ -7,7 +7,7 @@ from dataclasses import asdict
 
 from .quality import FreshnessProfile, QualityEvidence
 from .registry import SourceRecord
-from .sqlite_support import new_lock, open_sqlite, serialized
+from .sqlite_support import new_lock, open_sqlite, record_schema_version, serialized
 
 
 def _canonical(value: dict) -> str:
@@ -83,6 +83,7 @@ class RegistryStore:
             """, (row["profile_id"], row["version"], row["record_json"],
                   "legacy_current_snapshot", _digest(row["record_json"])))
         self.db.commit()
+        record_schema_version(self.db, component="registry_store", version=2, description="immutable source and freshness profile version history with rollback")
 
     @serialized
     def close(self):
