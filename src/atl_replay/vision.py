@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import math
 import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
@@ -95,6 +96,7 @@ def check_daily_archive_sidecars(
     if (
         not isinstance(request_spacing_seconds, (int, float))
         or isinstance(request_spacing_seconds, bool)
+        or not math.isfinite(float(request_spacing_seconds))
         or request_spacing_seconds < 0
     ):
         raise ValueError("request_spacing_seconds must be nonnegative")
