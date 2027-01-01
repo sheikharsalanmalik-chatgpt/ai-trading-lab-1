@@ -189,9 +189,16 @@ class WorkflowOrchestrator:
                 self.runtime.record_failed(item.task, exc)
                 states[item.step.step_id] = "FAILED"
             else:
-                self.runtime.record_completed(item.prepared, result)
-                results[item.step.step_id] = result
-                states[item.step.step_id] = "COMPLETED"
+                try:
+                    self.runtime.record_completed(item.prepared, result)
+                except Exception as exc:
+                    self.runtime.record_recovery_required(
+                        item.task, f"worker returned but result persistence failed: {type(exc).__name__}"
+                    )
+                    states[item.step.step_id] = "RECOVERY_REQUIRED"
+                else:
+                    results[item.step.step_id] = result
+                    states[item.step.step_id] = "COMPLETED"
 
         def stop_running(reason: str) -> None:
             nonlocal detached_workers
@@ -275,8 +282,17 @@ class WorkflowOrchestrator:
                         try:
                             prepared = self.runtime.prepare(task, payload)
                         except Exception as exc:
-                            self.runtime.record_failed(task, exc)
-                            states[step_id] = "FAILED"
+                            prior_events = self.ledger.events(run_id)
+                            recovery_recorded = any(
+                                event["event_type"] == "task.recovery_required"
+                                and __import__("json").loads(event["payload_json"]).get("task_id") == task.task_id
+                                for event in prior_events
+                            )
+                            if recovery_recorded:
+                                states[step_id] = "RECOVERY_REQUIRED"
+                            else:
+                                self.runtime.record_failed(task, exc)
+                                states[step_id] = "FAILED"
                             scheduled = True
                             break
                         now = time.monotonic()
@@ -347,6 +363,8 @@ class WorkflowOrchestrator:
 
         if any(value == "RECOVERY_REQUIRED" for value in states.values()):
             final_status = WorkflowStatus.RECOVERY_REQUIRED
+        elif cancelled and all(value == "COMPLETED" for value in states.values()):
+            final_status = WorkflowStatus.COMPLETED
         elif cancelled or any(value == "CANCELLED" for value in states.values()):
             final_status = WorkflowStatus.CANCELLED
         elif any(value == "FAILED" for value in states.values()):
