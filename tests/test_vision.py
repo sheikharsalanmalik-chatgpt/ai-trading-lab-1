@@ -154,10 +154,11 @@ class VisionArchiveTests(unittest.TestCase):
         )
         self.assertEqual(report["monthly_sidecars_checked"], 1)
         self.assertEqual(report["daily_sidecars_checked"], 2)
-        self.assertEqual(report["sidecars_expected"], 3)
+        self.assertEqual(report["sidecars_expected"], 2)
         self.assertEqual(report["sidecars_available_and_valid"], 2)
-        self.assertEqual(report["sidecars_missing_or_invalid"], 1)
-        self.assertEqual(report["missing_or_invalid"][0]["reason"], "checksum_not_published")
+        self.assertEqual(report["sidecars_missing_or_invalid"], 0)
+        self.assertEqual(report["status"], "READY_FOR_ARCHIVE_INGESTION_PREFLIGHT_ONLY")
+        self.assertEqual(report["monthly_fallbacks"][0]["reason"], "monthly_checksum_not_published_fallback_to_daily")
         self.assertTrue(all("/daily/" in url for url in requested[1:]))
 
     def test_history_sidecar_preflight_rejects_invalid_digest(self):
