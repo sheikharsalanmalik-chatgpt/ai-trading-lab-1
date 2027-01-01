@@ -52,6 +52,14 @@ def test_summary_reports_symbol_regime_and_event_cluster_attribution():
     assert result["cross_symbol_signal_clusters"]["days_with_multiple_symbols"] == 1
 
 
+def test_history_end_covers_full_336_hour_maturity_after_oos_end():
+    from datetime import timedelta
+    from scripts.run_stage5_oos import HISTORY_END, OOS_END
+
+    assert HISTORY_END == OOS_END + timedelta(hours=336)
+    assert HISTORY_END.isoformat() == "2026-12-31T12:00:00+00:00"
+
+
 def test_final_archive_preflight_checks_all_symbols_and_intervals():
     from scripts.run_stage5_oos import check_final_daily_archives
 

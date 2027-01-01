@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from statistics import mean, median
@@ -24,9 +24,11 @@ UTC = timezone.utc
 OOS_START = datetime(2026, 10, 18, 12, 0, tzinfo=UTC)
 OOS_END = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 HISTORY_START = datetime(2026, 7, 20, 8, 0, tzinfo=UTC)
-# 1h data includes the candle that closes at 09:00 UTC. The 4h ingestion
-# automatically aligns this end down to its last completed 4h boundary (08:00).
-HISTORY_END = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+# 1h data includes the candle that closes at 12:00 UTC. The 4h ingestion
+# aligns this end to its last completed 4h boundary (12:00).
+# Include the final candle needed to mature a full 336-hour trade opened
+# immediately before the OOS end. The OOS window itself remains unchanged.
+HISTORY_END = OOS_END + timedelta(hours=336)
 
 
 def ms(value: datetime) -> int:

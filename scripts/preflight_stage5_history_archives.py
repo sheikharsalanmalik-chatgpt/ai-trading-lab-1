@@ -10,7 +10,7 @@ from atl_replay.vision import check_history_archive_sidecars
 
 
 DEFAULT_START = "2026-07-20T08:00:00+00:00"
-DEFAULT_END = "2026-12-31T09:00:00+00:00"
+DEFAULT_END = "2026-12-31T12:00:00+00:00"
 
 
 def main() -> int:
