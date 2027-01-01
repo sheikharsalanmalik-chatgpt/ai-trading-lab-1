@@ -46,12 +46,17 @@ def main() -> int:
             json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n",
             encoding="utf-8",
         )
+        # Print the complete diagnostic list so GitHub Actions logs identify
+        # every unavailable or malformed sidecar, not just the aggregate count.
         print(json.dumps({
             "status": report["status"],
             "sidecars_expected": expected,
             "sidecars_available_and_valid": report["sidecars_available_and_valid"],
             "sidecars_missing_or_invalid": len(missing),
+            "missing_or_invalid": missing,
             "candle_archives_downloaded": False,
+            "market_data_ingested": False,
+            "replay_executed": False,
         }, sort_keys=True))
         return 0
     except (OSError, ValueError, TypeError) as exc:
