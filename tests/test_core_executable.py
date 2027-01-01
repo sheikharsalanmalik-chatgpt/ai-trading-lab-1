@@ -162,8 +162,16 @@ def test_step_timeout_requires_recovery_and_is_not_automatically_replayed():
 
 
 def test_workflow_timeout_and_invalid_run_id_fail_closed():
+    finished = threading.Event()
+
+    def slow(payload, key):
+        time.sleep(0.12)
+        finished.set()
+        return {"finished": True}
+
     ledger, runtime = runtime_with_workers([
         WorkerRegistration("research", "ok", ActionClass.RESEARCH, lambda payload, key: {"ok": True}),
+        WorkerRegistration("research", "slow", ActionClass.RESEARCH, slow),
     ])
     orchestrator = WorkflowOrchestrator(runtime)
     workflow = ExecutableWorkflow("timeout-check", "1.0", (
@@ -173,6 +181,14 @@ def test_workflow_timeout_and_invalid_run_id_fail_closed():
         orchestrator.execute(workflow, run_id=" ")
     with pytest.raises(ValueError, match="positive"):
         orchestrator.execute(workflow, timeout_seconds=math.nan)
+
+    global_timeout = ExecutableWorkflow("global-timeout", "1.0", (
+        ExecutableStep("slow", "research", "slow"),
+    ))
+    report = orchestrator.execute(global_timeout, timeout_seconds=0.01)
+    assert report.status is WorkflowStatus.RECOVERY_REQUIRED
+    assert report.task_states["slow"] == "RECOVERY_REQUIRED"
+    assert finished.wait(1)
 
 
 def test_orchestrator_rejects_invalid_parallelism_and_non_finite_step_timeout():
