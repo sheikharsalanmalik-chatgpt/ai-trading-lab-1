@@ -1,10 +1,12 @@
 from types import SimpleNamespace
 from dataclasses import replace
+from datetime import datetime
 import pytest
 from atl_core.quality import FreshnessProfile, QualityEvidence, QualityStatus, evaluate_quality
 from atl_core.registry import AccessMode, CostStatus, PermissionStatus, SourceLifecycle, SourceRecord, SourceType
 from atl_core.persistence import RegistryStore
-from atl_core.governance import ApprovalStore
+from atl_core.auth import HMACIdentityVerifier
+from atl_core.governance import ApprovalStore, approval_scope
 from atl_core.workflow import WorkflowLedger
 from atl_core.policy import AuthorizationPolicy, ActionClass
 from atl_core.runtime import ControlledRuntime, Task, TaskState, WorkerRegistry, WorkerRegistration
@@ -14,6 +16,22 @@ from atl_core.contracts import HandoffEnvelope
 from atl_replay.ledger import ReplayEvent
 
 NOW="2027-01-01T00:00:00Z"
+
+class FakeClock:
+    def __init__(self,value=NOW): self.value=value
+    def __call__(self): return datetime.fromisoformat(self.value.replace("Z","+00:00"))
+    def set(self,value): self.value=value
+
+def approval_setup():
+    clock=FakeClock()
+    verifier=HMACIdentityVerifier(b"test-signing-secret-32-bytes-long!!",issuer="atl-test-idp",audience="ai-trading-lab",clock=clock)
+    store=ApprovalStore(verifier=verifier,clock=clock)
+    return store,verifier,clock
+
+def approval_token(verifier,subject_id,action,scope,subject="operator-1"):
+    return verifier.issue_token(subject=subject,scopes=(approval_scope(subject_id,action,scope),),
+        lifetime_seconds=3600,auth_method="webauthn")
+
 def evidence(**kw):
     values=dict(evidence_id="ev-1",data_class="ohlcv",observed_at_utc="2026-12-31T23:59:00Z",
         retrieved_at_utc="2026-12-31T23:59:30Z",source_id="src-1",provenance_ref="sha256:abc")
@@ -41,29 +59,61 @@ def test_quality_does_not_substitute_observation_for_publication_anchor():
     assert result.status is QualityStatus.NOT_EVALUABLE
     assert "required_freshness_anchor_missing_or_invalid" in result.reasons
 
-def test_registry_source_versioning_and_immutable_evidence():
+def test_registry_source_versioning_rollback_and_immutable_evidence():
     store=RegistryStore()
-    assert store.put_source(source())==1
-    assert store.put_source(source(),expected_version=1)==2
-    assert store.put_freshness_profile(FreshnessProfile("ohlcv-live","ohlcv",300))==1
+    assert store.put_source(source(),change_note="initial approved source") == 1
+    changed=replace(source(),source_name="Example v2")
+    assert store.put_source(changed,expected_version=1,change_note="rename source") == 2
+    assert store.get_source_version("src-1",1)["record"]["source_name"]=="Example"
+    assert store.get_source_version("src-1",2)["record"]["source_name"]=="Example v2"
+    assert len(store.list_source_versions("src-1"))==2
+    assert store.restore_source_version("src-1",1,expected_current_version=2)==3
+    assert store.get_source_record("src-1")["record"]["source_name"]=="Example"
+    assert store.get_source_record("src-1")["version"]==3
+
+    profile=FreshnessProfile("ohlcv-live","ohlcv",300)
+    assert store.put_freshness_profile(profile,change_note="initial freshness rule")==1
+    assert store.put_freshness_profile(FreshnessProfile("ohlcv-live","ohlcv",600),
+        expected_version=1,change_note="relaxed freshness")==2
+    assert store.get_freshness_profile_version("ohlcv-live",1)["record"]["max_age_seconds"]==300
+    assert store.restore_freshness_profile_version("ohlcv-live",1,expected_current_version=2)==3
     assert store.get_freshness_profile("ohlcv-live")["record"]["max_age_seconds"]==300
-    with pytest.raises(ValueError,match="version conflict"): store.put_source(source(),expected_version=1)
+
+    with pytest.raises(ValueError,match="version conflict"):
+        store.put_source(source(),expected_version=1)
     digest=store.add_evidence(evidence(),intended_use="research")
     assert digest.startswith("sha256:")
     assert store.get_evidence("ev-1")["content_hash"]==digest
-    with pytest.raises(ValueError,match="content hash mismatch"): store.add_evidence(evidence(evidence_id="ev-2"),intended_use="research",expected_content_hash="sha256:wrong")
-    with pytest.raises(Exception): store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
+    assert store.get_evidence("ev-1")["hash_kind"]=="QUALITY_EVIDENCE_DESCRIPTOR"
+    with pytest.raises(ValueError,match="content hash mismatch"):
+        store.add_evidence(evidence(evidence_id="ev-2"),intended_use="research",expected_content_hash="sha256:wrong")
+    with pytest.raises(Exception):
+        store.db.execute("DELETE FROM evidence WHERE evidence_id='ev-1'")
+    with pytest.raises(Exception):
+        store.db.execute("DELETE FROM source_versions WHERE source_id='src-1'")
 
-def test_approval_is_scoped_expiring_and_append_only():
-    store=ApprovalStore()
-    store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="APPROVED",
-        approver="operator",rationale="reviewed",policy_version="p1",expires_at_utc="2027-01-02T00:00:00Z")
-    assert store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc=NOW)
-    assert not store.permits(subject_id="adapter-1",action="enable",scope="live-trading",now_utc=NOW)
-    assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc="2027-01-03T00:00:00Z")
+def test_approval_is_scoped_expiring_authenticated_and_append_only():
+    store,verifier,clock=approval_setup()
+    token=approval_token(verifier,"adapter-1","enable","research-only")
+    item=store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="APPROVED",
+        identity_token=token,rationale="reviewed",policy_version="p1",expires_at_utc="2027-01-02T00:00:00Z")
+    assert item.approver=="operator-1"
+    assert store.permits(subject_id="adapter-1",action="enable",scope="research-only")
+    assert not store.permits(subject_id="adapter-1",action="enable",scope="live-trading")
+    assert store.get_identity_audit(item.approval_id)["auth_method"]=="webauthn"
+    with pytest.raises(PermissionError,match="already been consumed"):
+        store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="APPROVED",
+            identity_token=token,rationale="replayed assertion",policy_version="p1")
+    clock.set("2027-01-03T00:00:00Z")
+    assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only")
+    clock.set("2027-01-01T00:10:00Z")
+    revoked=approval_token(verifier,"adapter-1","enable","research-only")
     store.record(subject_id="adapter-1",action="enable",scope="research-only",decision="REVOKED",
-        approver="operator",rationale="approval withdrawn",policy_version="p2")
-    assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only",now_utc="2027-01-01T00:00:00Z")
+        identity_token=revoked,rationale="approval withdrawn",policy_version="p2")
+    assert not store.permits(subject_id="adapter-1",action="enable",scope="research-only")
+    with pytest.raises(PermissionError):
+        store.record(subject_id="adapter-1",action="enable",scope="live-trading",decision="APPROVED",
+            identity_token=token,rationale="wrong scope",policy_version="p3")
     with pytest.raises(Exception): store.db.execute("DELETE FROM approvals")
 
 def test_runtime_is_policy_gated_and_idempotent_and_report_verifies_chain():
@@ -81,16 +131,17 @@ def test_runtime_is_policy_gated_and_idempotent_and_report_verifies_chain():
     assert len(report.outstanding_task_ids)==1
 
 def test_adapter_gateway_requires_explicit_engine_and_record_type_allowlist():
-    approvals=ApprovalStore()
+    approvals,verifier,clock=approval_setup()
     gateway=AdapterGateway(approvals)
     envelope=HandoffEnvelope(event_id="e1",run_id="r1",source_engine="scanner",record_type="candidate",
         created_at_utc=NOW,schema_version="1.0",status="NEW",payload={})
     with pytest.raises(PermissionError): gateway.accept(envelope)
     registration=AdapterRegistration("scanner","1.0",True,("candidate",))
-    with pytest.raises(PermissionError): gateway.register(registration,now_utc=NOW)
+    with pytest.raises(PermissionError): gateway.register(registration)
     approvals.record(subject_id="scanner",action="enable_adapter",scope="1.0|candidate",
-        decision="APPROVED",approver="operator",rationale="test approval",policy_version="p1")
-    gateway.register(registration,now_utc=NOW)
+        decision="APPROVED",identity_token=approval_token(verifier,"scanner","enable_adapter","1.0|candidate"),
+        rationale="test approval",policy_version="p1")
+    gateway.register(registration)
     assert gateway.accept(envelope) is envelope
     disallowed=HandoffEnvelope(event_id="e2",run_id="r1",source_engine="scanner",record_type="trade",
         created_at_utc=NOW,schema_version="1.0",status="NEW",payload={})
@@ -154,11 +205,12 @@ def test_stage5_replay_v02_exports_to_common_handoff_contract():
     record=records[0]
     assert record.source_engine=="atl_replay" and record.record_type=="replay_event"
     assert record.instrument_id is None
-    approvals=ApprovalStore()
+    approvals,verifier,clock=approval_setup()
     approvals.record(subject_id="atl_replay",action="enable_adapter",scope="0.1.0|replay_event",
-        decision="APPROVED",approver="operator",rationale="test adapter approval",policy_version="p1")
+        decision="APPROVED",identity_token=approval_token(verifier,"atl_replay","enable_adapter","0.1.0|replay_event"),
+        rationale="test adapter approval",policy_version="p1")
     gateway=AdapterGateway(approvals)
-    gateway.register(AdapterRegistration("atl_replay","0.1.0",True,("replay_event",)),now_utc=NOW)
+    gateway.register(AdapterRegistration("atl_replay","0.1.0",True,("replay_event",)))
     assert gateway.accept(record)==record
     assert adapter.export_records(since_utc="2027-01-02T00:00:00Z")==[]
 

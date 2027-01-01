@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import json
-import sqlite3
 from typing import Iterable
+from .sqlite_support import new_lock, open_sqlite, record_schema_version, serialized
 
 from .contracts import HandoffEnvelope, canonical_json
 
@@ -69,13 +69,12 @@ class MessageBus:
     """Durable-in-process fan-out queue; SQLite is a local reference backend."""
 
     def __init__(self, database: str = ":memory:", *, clock=None) -> None:
+        self._lock = new_lock()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._db = sqlite3.connect(database, timeout=10)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.execute("PRAGMA busy_timeout = 10000")
+        self._db = open_sqlite(database)
         self._initialize()
 
+    @serialized
     def close(self) -> None:
         self._db.close()
 
@@ -143,6 +142,7 @@ class MessageBus:
             BEFORE DELETE ON bus_delivery_events BEGIN SELECT RAISE(ABORT,'delivery events are append-only'); END;
         """)
         self._db.commit()
+        record_schema_version(self._db, component="message_bus", version=1, description="fan-out delivery leases, retries and dead-letter queue")
 
     @staticmethod
     def _matches(record_types: tuple[str, ...], source_engines: tuple[str, ...],
@@ -152,6 +152,7 @@ class MessageBus:
             and (not source_engines or envelope.source_engine in source_engines)
         )
 
+    @serialized
     def subscribe(
         self,
         consumer_id: str,
@@ -200,6 +201,7 @@ class MessageBus:
                     self._insert_delivery(consumer_id, row["message_id"], max_attempts, now)
         return start_sequence
 
+    @serialized
     def publish(self, envelope: HandoffEnvelope, *, idempotency_key: str) -> str:
         if not isinstance(envelope, HandoffEnvelope):
             raise TypeError("publish accepts only HandoffEnvelope records")
@@ -261,6 +263,7 @@ class MessageBus:
         """, (consumer_id, message_id, event_type, at_utc, worker_id,
               json.dumps(details, sort_keys=True, separators=(",", ":"), allow_nan=False)))
 
+    @serialized
     def claim(
         self,
         consumer_id: str,
@@ -325,6 +328,7 @@ class MessageBus:
                 claimed.append(row["message_id"])
             return [self._get_delivery(consumer_id, message_id) for message_id in claimed]
 
+    @serialized
     def acknowledge(self, consumer_id: str, message_id: str, *, worker_id: str) -> bool:
         now = self._now_utc()
         with self._db:
@@ -342,6 +346,7 @@ class MessageBus:
                                worker_id, {"attempts": row["attempts"]})
         return True
 
+    @serialized
     def reject(
         self,
         consumer_id: str,
@@ -383,6 +388,7 @@ class MessageBus:
                                 "available_at_utc": available})
         return status
 
+    @serialized
     def redrive(self, consumer_id: str, message_id: str, *, reason: str) -> None:
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("redrive reason is required")
@@ -400,6 +406,7 @@ class MessageBus:
             self._record_event(consumer_id, message_id, "DELIVERY_REDRIVEN", now, None,
                                {"reason": reason})
     
+    @serialized
     def dead_letters(self, consumer_id: str | None = None) -> list[Delivery]:
         if consumer_id is None:
             rows = self._db.execute("""
@@ -413,6 +420,7 @@ class MessageBus:
             """, (consumer_id,)).fetchall()
         return [self._get_delivery(row["consumer_id"], row["message_id"]) for row in rows]
 
+    @serialized
     def delivery_events(self, consumer_id: str, message_id: str) -> list[dict]:
         rows = self._db.execute("""
             SELECT * FROM bus_delivery_events

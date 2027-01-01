@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-import hashlib, json, sqlite3
+import hashlib, json
 from typing import Any
+from .sqlite_support import new_lock, open_sqlite, record_schema_version, serialized
 from uuid import uuid4
 
 class WorkflowStatus(str, Enum):
@@ -45,11 +46,11 @@ def _json(payload: dict[str, Any]) -> str:
 class WorkflowLedger:
     """Local durable ledger. Events are immutable; run status is a rebuildable projection."""
     def __init__(self, database: str = ":memory:") -> None:
-        self._db = sqlite3.connect(database)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
+        self._lock = new_lock()
+        self._db = open_sqlite(database)
         self._initialize()
 
+    @serialized
     def close(self) -> None: self._db.close()
 
     def _initialize(self) -> None:
@@ -70,26 +71,32 @@ class WorkflowLedger:
         BEGIN SELECT RAISE(ABORT, 'workflow events are append-only'); END;
         """)
         self._db.commit()
+        record_schema_version(self._db, component="workflow_ledger", version=1, description="append-only workflow events and hash chain")
 
+    @serialized
     def create_run(self, workflow_name: str, *, run_id: str | None = None) -> WorkflowRun:
         if not workflow_name: raise ValueError("workflow_name is required")
         run_id = run_id or str(uuid4()); now = _now()
         with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             self._db.execute("INSERT INTO workflow_runs VALUES (?, ?, ?, ?, ?)",
                 (run_id, workflow_name, WorkflowStatus.QUEUED.value, now, now))
             self._append_event(run_id, "run.created", {"workflow_name": workflow_name}, idempotency_key="run.created")
         return self.get_run(run_id)
 
+    @serialized
     def get_run(self, run_id: str) -> WorkflowRun:
         row = self._db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
         if row is None: raise KeyError(run_id)
         return WorkflowRun(row["run_id"], row["workflow_name"], WorkflowStatus(row["status"]),
                            row["created_at_utc"], row["updated_at_utc"])
 
+    @serialized
     def transition(self, run_id: str, target: WorkflowStatus, *, idempotency_key: str,
                    reason: str | None = None) -> WorkflowRun:
         if not idempotency_key: raise ValueError("idempotency_key is required")
         with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             current = self.get_run(run_id)
             existing = self._db.execute(
                 "SELECT event_type, payload_json FROM workflow_events WHERE run_id=? AND idempotency_key=?",
@@ -108,13 +115,16 @@ class WorkflowLedger:
                              (target.value, _now(), run_id))
         return self.get_run(run_id)
 
+    @serialized
     def append_event(self, run_id: str, event_type: str, payload: dict[str, Any], *,
                      idempotency_key: str) -> str:
         if not event_type or not idempotency_key: raise ValueError("event_type and idempotency_key are required")
         with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             self.get_run(run_id)
             return self._append_event(run_id, event_type, payload, idempotency_key=idempotency_key)
 
+    @serialized
     def record_checkpoint(self, run_id: str, completed_unit: str, *, idempotency_key: str,
                           cursor: str | None = None) -> str:
         if not completed_unit: raise ValueError("completed_unit is required")
@@ -146,10 +156,12 @@ class WorkflowLedger:
             (event_id, run_id, event_type, created_at, idempotency_key, payload_json, previous_hash, event_hash))
         return event_id
 
+    @serialized
     def events(self, run_id: str) -> list[dict[str, Any]]:
         rows = self._db.execute("SELECT * FROM workflow_events WHERE run_id=? ORDER BY sequence", (run_id,)).fetchall()
         return [dict(row) for row in rows]
 
+    @serialized
     def verify_chain(self, run_id: str) -> bool:
         previous_hash = None
         for row in self.events(run_id):

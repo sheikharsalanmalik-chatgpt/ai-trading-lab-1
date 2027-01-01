@@ -1,8 +1,9 @@
 """AI Trading Lab shared control-plane foundations, v0.1."""
 from .adapters import AdapterGateway, AdapterRegistration, EngineAdapter, ReplayV02Adapter
+from .auth import HMACIdentityVerifier, IdentityVerifier, VerifiedPrincipal
 from .contracts import HandoffEnvelope, canonical_json
 from .executable import CancellationToken, ExecutableStep, ExecutableWorkflow, WorkflowExecutionReport, WorkflowOrchestrator
-from .governance import Approval, ApprovalStore
+from .governance import Approval, ApprovalStore, approval_scope
 from .messaging import Delivery, DeliveryStatus, MessageBus, MessageConflict
 from .identity import CanonicalEntity, EntityType, ExternalIdentifier, IdentityConfidence, InstrumentIdentity, wallet_identifier_key
 from .observability import RuntimeReport, build_run_report
@@ -16,6 +17,7 @@ from .workflow import WorkflowLedger, WorkflowRun, WorkflowStatus
 
 __all__ = [
     "AccessMode", "ActionClass", "AdapterGateway", "AdapterRegistration", "Approval",
+    "HMACIdentityVerifier", "IdentityVerifier", "VerifiedPrincipal", "approval_scope",
     "ApprovalStore", "AuthorizationPolicy", "CancellationToken", "CanonicalEntity", "ControlledRuntime",
     "ExecutableStep", "ExecutableWorkflow",
     "CostStatus", "EngineAdapter", "EntityType", "ExternalIdentifier", "FreshnessProfile",
