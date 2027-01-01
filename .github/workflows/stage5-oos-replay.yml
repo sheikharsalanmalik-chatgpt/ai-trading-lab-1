@@ -3,8 +3,8 @@ name: Stage 5 frozen OOS replay
 on:
   workflow_dispatch:
     inputs:
-      cloud_processing_authorized:
-        description: "Confirm this personal-use historical replay may run on the configured processor."
+      run_personal_research:
+        description: "Run the approved personal-use historical OOS replay."
         required: true
         type: boolean
         default: true
@@ -12,7 +12,6 @@ on:
     branches:
       - main
     paths:
-      - ".github/workflows/stage5-oos-replay.yml"
       - "scripts/run_stage5_oos.py"
 
 permissions:
@@ -23,15 +22,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
-      - name: Require explicit cloud-processing authorization
+      - name: Confirm manual-run selection
         env:
-          APPROVED: ${{ inputs.cloud_processing_authorized }}
+          APPROVED: ${{ inputs.run_personal_research }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$APPROVED" != "true" ]]; then
             echo "Blocked: manual run requires the operator confirmation."
             exit 1
           fi
-          echo "Personal-use historical replay authorized for this run."
+          echo "Starting the approved personal-use historical replay."
 
       - name: Check out approved replay branch
         uses: actions/checkout@v4
