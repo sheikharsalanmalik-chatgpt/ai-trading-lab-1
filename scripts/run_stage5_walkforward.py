@@ -95,12 +95,17 @@ def summarize(events):
     }
 
 
-def build_fold_summaries(events, windows):
-    """Group already cooldown-filtered replay events into non-overlapping test folds."""
+def build_fold_summaries(events, window):
+    """Summarize development, validation and test phases for one fold."""
+    phases = (
+        ("development", window.development_start_utc, window.development_end_utc_exclusive),
+        ("validation", window.validation_start_utc, window.validation_end_utc_exclusive),
+        ("test", window.test_start_utc, window.test_end_utc_exclusive),
+    )
     summaries = []
-    for window in windows:
-        start_ms = ms(datetime.fromisoformat(window.test_start_utc))
-        end_ms = ms(datetime.fromisoformat(window.test_end_utc_exclusive))
+    for phase, phase_start, phase_end in phases:
+        start_ms = ms(datetime.fromisoformat(phase_start))
+        end_ms = ms(datetime.fromisoformat(phase_end))
         for family in sorted(FAMILIES):
             for horizon in (24, 336):
                 for slippage in (5, 10, 20):
@@ -113,6 +118,9 @@ def build_fold_summaries(events, windows):
                     ]
                     summaries.append({
                         "fold_index": window.index,
+                        "phase": phase,
+                        "phase_start_utc": phase_start,
+                        "phase_end_utc_exclusive": phase_end,
                         "development_start_utc": window.development_start_utc,
                         "development_end_utc_exclusive": window.development_end_utc_exclusive,
                         "validation_start_utc": window.validation_start_utc,
@@ -194,25 +202,64 @@ def main() -> int:
         print("Walk-forward ingestion incomplete; execution blocked.", file=sys.stderr)
         return 3
 
-    replay = run_cohort_replay(
-        ingestion,
-        oos_start_ms=ms(datetime.fromisoformat(windows[0].test_start_utc)),
-        oos_end_ms=ms(datetime.fromisoformat(windows[-1].test_end_utc_exclusive)),
-        horizons=(24, 336),
-        slippage_scenarios=(5, 10, 20),
-        fee_bps_per_side=10,
-        symbols=FROZEN_COHORT,
-    )
-    events = [event for run in replay.runs for event in run.events]
-    pending = sum(event.status == "MATURITY_PENDING" for event in events)
-    fold_summaries = build_fold_summaries(events, windows)
-    status = "COMPLETE" if replay.complete and pending == 0 else "INCOMPLETE"
+    fold_records = []
+    ledger_rows = []
+    all_test_events = []
+    all_pending = 0
+    all_errors = []
+    benchmark_issues = 0
+    total_symbol_runs = 0
+    for window in windows:
+        replay = run_cohort_replay(
+            ingestion,
+            oos_start_ms=ms(datetime.fromisoformat(window.development_start_utc)),
+            oos_end_ms=ms(datetime.fromisoformat(window.test_end_utc_exclusive)),
+            horizons=(24, 336),
+            slippage_scenarios=(5, 10, 20),
+            fee_bps_per_side=10,
+            symbols=FROZEN_COHORT,
+        )
+        fold_events = [event for run in replay.runs for event in run.events]
+        pending = sum(event.status == "MATURITY_PENDING" for event in fold_events)
+        all_pending += pending
+        all_errors.extend({"fold_index": window.index, **error} for error in replay.errors)
+        benchmark_issues += replay.benchmark_issue_count
+        total_symbol_runs += len(replay.runs)
+        fold_records.append({
+            "fold_index": window.index,
+            "replay_complete": replay.complete and pending == 0,
+            "events_total": len(fold_events),
+            "test_events_total": sum(
+                window.test_start_utc <= datetime.fromtimestamp(event.signal_time_ms / 1000, UTC).isoformat()
+                < window.test_end_utc_exclusive
+                for event in fold_events
+            ),
+            "maturity_pending_events": pending,
+            "benchmark_issue_count": replay.benchmark_issue_count,
+            "errors": replay.errors,
+            "ledger_sha256": replay.ledger_sha256,
+        })
+        for event in fold_events:
+            ledger_rows.append({"fold_index": window.index, **asdict(event)})
+            if (
+                ms(datetime.fromisoformat(window.test_start_utc))
+                <= event.signal_time_ms
+                < ms(datetime.fromisoformat(window.test_end_utc_exclusive))
+            ):
+                all_test_events.append(event)
+        fold_records[-1]["summaries"] = build_fold_summaries(fold_events, window)
+
+    import hashlib
+    ledger_bytes = json.dumps(ledger_rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    combined_ledger_sha256 = hashlib.sha256(ledger_bytes).hexdigest()
+    status = "COMPLETE" if not all_errors and benchmark_issues == 0 and all_pending == 0 else "INCOMPLETE"
     write_json(output_dir / "stage5_walkforward_event_ledger.json", {
         "replay_version": "0.2",
         "walkforward_protocol": "6m_development_1m_validation_1m_test_step_1m_17th_anchor",
-        "event_count": len(events),
-        "combined_ledger_sha256": replay.ledger_sha256,
-        "events": [asdict(event) for event in events],
+        "fold_event_rows": len(ledger_rows),
+        "unique_test_event_rows": len(all_test_events),
+        "combined_ledger_sha256": combined_ledger_sha256,
+        "events": ledger_rows,
     })
     report = {
         "status": status,
@@ -223,15 +270,17 @@ def main() -> int:
         "symbols": list(FROZEN_COHORT),
         "fold_count": len(windows),
         "folds": [asdict(window) for window in windows],
-        "symbol_runs": len(replay.runs),
-        "total_events": len(events),
-        "maturity_pending_events": pending,
-        "benchmark_issue_count": replay.benchmark_issue_count,
-        "errors": replay.errors,
-        "combined_ledger_sha256": replay.ledger_sha256,
-        "fold_summaries": fold_summaries,
+        "symbol_runs_total_across_folds": total_symbol_runs,
+        "fold_event_rows_including_overlapping_dev_validation": len(ledger_rows),
+        "unique_test_events": len(all_test_events),
+        "maturity_pending_events_across_folds": all_pending,
+        "benchmark_issue_count": benchmark_issues,
+        "errors": all_errors,
+        "combined_ledger_sha256": combined_ledger_sha256,
+        "fold_results": fold_records,
         "limitations": [
-            "The 6/1/1 windows are evaluated on the fixed strategy rules; no parameter tuning or OOS-driven retuning is performed.",
+            "Development and validation phases are diagnostic only; frozen strategy rules are not tuned or changed.",
+            "Test folds are non-overlapping. Development/validation event rows intentionally repeat across adjacent folds.",
             "Raw event counts and same-day cross-symbol clusters are descriptive; the official independent-event clustering method remains a separate approval/evidence gate.",
             "This event replay does not create a portfolio equity curve or portfolio max drawdown.",
             "The fixed 27-symbol cohort is not survivorship-bias corrected.",
@@ -242,11 +291,12 @@ def main() -> int:
     print(json.dumps({
         "status": status,
         "folds": len(windows),
-        "events": len(events),
-        "runs": len(replay.runs),
-        "pending": pending,
-        "errors": len(replay.errors),
-        "benchmark_issues": replay.benchmark_issue_count,
+        "unique_test_events": len(all_test_events),
+        "fold_event_rows": len(ledger_rows),
+        "runs": total_symbol_runs,
+        "pending": all_pending,
+        "errors": len(all_errors),
+        "benchmark_issues": benchmark_issues,
     }, sort_keys=True))
     return 0 if status == "COMPLETE" else 4
 
