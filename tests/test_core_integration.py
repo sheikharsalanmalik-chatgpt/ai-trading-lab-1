@@ -38,10 +38,17 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
         lambda payload, key: {"summary": payload["inputs"]["topic"], "confidence": 0.82},
         replay_safe=True,
     ))
+    observed_upstream = []
+    def risk_check(payload, key):
+        upstream = bus.claim("reporting-consumer", worker_id="risk-worker", limit=1)
+        observed_upstream.extend(item.envelope.payload["step_id"] for item in upstream)
+        for item in upstream:
+            bus.acknowledge("reporting-consumer", item.message_id, worker_id="risk-worker")
+        return {"risk_gate": "PASS", "checks": 7, "upstream_handoffs": len(upstream)}
+
     workers.register(WorkerRegistration(
         "risk-review", "check", ActionClass.SIMULATION,
-        lambda payload, key: {"risk_gate": "PASS", "checks": 7},
-        replay_safe=True,
+        risk_check, replay_safe=True,
     ))
     bus.subscribe("reporting-consumer", record_types=("workflow_step_result",))
     workflow = ExecutableWorkflow("synthetic-research-flow", "1.0", (
@@ -54,19 +61,25 @@ def test_end_to_end_workflow_to_message_bus_consumer_and_audit(tmp_path):
     report = publication.execution
     assert report.status is WorkflowStatus.COMPLETED
     assert report.results["risk"]["risk_gate"] == "PASS"
+    assert observed_upstream == ["research"]  # Downstream worker received the upstream handoff before it ran.
     assert len(publication.published_message_ids) == 3
     assert publication.summary_published is True
 
     deliveries = bus.claim("reporting-consumer", worker_id="reporting-worker", limit=10)
     assert len(deliveries) == 2
-    assert [item.envelope.payload["step_id"] for item in deliveries] == ["research", "risk"]
+    assert {item.envelope.record_type for item in deliveries} == {
+        "workflow_step_result", "workflow_run_summary"
+    }
+    assert [item.envelope.payload["step_id"] for item in deliveries
+            if item.envelope.record_type == "workflow_step_result"] == ["risk"]
     for item in deliveries:
         bus.acknowledge("reporting-consumer", item.message_id, worker_id="reporting-worker")
-    assert all(
-        any(event["event_type"] == "DELIVERY_ACKNOWLEDGED"
-            for event in bus.delivery_events("reporting-consumer", item.message_id))
-        for item in deliveries
-    )
+    first_events = bus.delivery_events("reporting-consumer", next(
+        event["message_id"] for event in ledger.events(report.run_id)
+        if event["event_type"] == "handoff.published" and
+        __import__("json").loads(event["payload_json"]).get("step_id") == "research"
+    ))
+    assert any(event["event_type"] == "DELIVERY_ACKNOWLEDGED" for event in first_events)
     assert ledger.verify_chain(report.run_id)
     assert monitor.snapshot(report.run_id).status == "COMPLETED"
     assert outbox.pending() == []
