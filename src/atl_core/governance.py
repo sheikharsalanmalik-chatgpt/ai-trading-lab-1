@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from typing import Callable
 import json
+from uuid import uuid4
 
 from .auth import IdentityVerifier, VerifiedPrincipal
 from .sqlite_support import new_lock, open_sqlite, serialized
@@ -120,7 +121,7 @@ class ApprovalStore:
             if expiry <= now_dt:
                 raise ValueError("expiry must be in the future")
         item = Approval(
-            approval_id=__import__("uuid").uuid4().hex,
+            approval_id=uuid4().hex,
             subject_id=subject_id,
             action=action,
             scope=scope,
