@@ -99,7 +99,7 @@ class WorkflowLedger:
             raise ValueError("status must be a WorkflowStatus")
         if status is None:
             rows = self._db.execute(
-                "SELECT * FROM workflow_runs ORDER BY created_at_utc DESC, rowid DESC LIMIT ?",
+                "SELECT * FROM workflow_runs ORDER BY updated_at_utc DESC, rowid DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         else:
@@ -176,6 +176,10 @@ class WorkflowLedger:
             (event_id, run_id, event_type, created_at_utc, idempotency_key, payload_json, previous_hash, event_hash)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (event_id, run_id, event_type, created_at, idempotency_key, payload_json, previous_hash, event_hash))
+        self._db.execute(
+            "UPDATE workflow_runs SET updated_at_utc=? WHERE run_id=?",
+            (created_at, run_id),
+        )
         return event_id
 
     @serialized
