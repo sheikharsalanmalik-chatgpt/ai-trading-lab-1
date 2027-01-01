@@ -20,6 +20,24 @@ class SignalEngineTests(unittest.TestCase):
         self.assertEqual(signal.signal_time_ms, h4[0].close_time + 1)
         self.assertEqual(signal.entry_time_ms, h1[4].open_time)
 
+
+    def test_breakout_retest_candidates_must_be_synchronized_closes(self):
+        from atl_replay.signals import _eligible_breakout_retests
+
+        # A breakout at common 4h/1h index 3 is followed by three 1h bars
+        # (4, 5, 6); the next common close is index 7 and lies outside the
+        # frozen three-completed-1h-candle retest window.
+        self.assertEqual(
+            _eligible_breakout_retests(3, {3: 0, 7: 1, 11: 2}, 20),
+            [],
+        )
+        # If a synchronized close is inside the allowed window, retain its
+        # exact matching 4h index rather than using a stale 4h candle.
+        self.assertEqual(
+            _eligible_breakout_retests(3, {3: 0, 5: 1, 7: 2}, 20),
+            [(5, 1)],
+        )
+
     def test_flat_market_emits_no_signals(self):
         h1=flat_series(500, 3_600_000)
         h4=flat_series(160, 14_400_000)
