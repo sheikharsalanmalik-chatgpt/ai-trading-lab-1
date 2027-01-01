@@ -14,6 +14,7 @@ on:
     paths:
       - "scripts/run_stage5_oos.py"
       - "src/atl_replay/signals.py"
+      - "src/atl_replay/execution.py"
 
 permissions:
   contents: read
