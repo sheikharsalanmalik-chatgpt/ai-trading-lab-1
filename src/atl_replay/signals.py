@@ -27,13 +27,12 @@ def _synchronized(h1: Sequence[Candle], h4: Sequence[Candle]):
     return [(i, by_close[c.close_time]) for i, c in enumerate(h1) if c.close_time in by_close]
 
 
-def _eligible_breakout_retests(break_i: int, common_by_1h: dict[int, int], one_h_length: int):
-    """Return only retest bars whose 1h and 4h candles close together."""
+def _breakout_retest_candidates(break_i: int, common_by_1h: dict[int, int], one_h_length: int):
+    """Return the next three completed 1h bars and their exact common 4h index, if any."""
     end = min(break_i + 4, one_h_length - 1)
     return [
-        (i, common_by_1h[i])
+        (i, common_by_1h.get(i))
         for i in range(break_i + 1, end)
-        if i in common_by_1h
     ]
 
 
@@ -197,19 +196,21 @@ def generate_signals(
 
     common_by_1h = dict(common)
     for break_i, break_j, level in setups:
-        for retest_i, retest_j in _eligible_breakout_retests(break_i, common_by_1h, len(one_h)):
+        for retest_i, retest_j in _breakout_retest_candidates(break_i, common_by_1h, len(one_h)):
             candle = one_h[retest_i]
             if candle.close <= level:
                 break
             if candle.low <= level and candle.close > level:
                 entry_i = retest_i + 1
-                if entry_i < len(one_h):
+                if entry_i < len(one_h) and retest_j is not None:
                     # Both the retest 1h candle and its corresponding 4h candle
                     # must be completed at this exact synchronized UTC close.
                     out.append(Signal(
                         "Breakout Confirmation", symbol, candle.close_time + 1,
                         retest_i, retest_j, entry_i, one_h[entry_i].open_time, level
                     ))
+                # A successful retest is consumed even if it did not occur at
+                # a synchronized close; do not silently move the signal later.
                 break
 
     unique = {}
