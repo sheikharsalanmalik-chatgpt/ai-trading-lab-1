@@ -25,4 +25,4 @@ jobs:
       - name: Install package
         run: python -m pip install -e . pytest
       - name: Run unit tests
-        run: python -m pytest -q && python scripts/run_stage5_oos.py --help && python scripts/run_stage5_walkforward.py --help && python scripts/run_stage5_portfolio.py --help && python scripts/audit_stage5_evidence_coverage.py --help && python scripts/audit_stage5_readiness.py --help
+        run: python -m pytest -q && python scripts/run_stage5_oos.py --help && python scripts/run_stage5_walkforward.py --help && python scripts/run_stage5_portfolio.py --help && python scripts/audit_stage5_evidence_coverage.py --help && python scripts/audit_stage5_readiness.py --help && python scripts/preflight_stage5_archives.py --help
