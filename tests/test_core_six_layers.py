@@ -172,9 +172,12 @@ def test_runtime_executes_only_registered_local_research_workers_and_is_idempote
     workers.register(WorkerRegistration("research","summarize",ActionClass.RESEARCH,
         lambda payload,key: (calls.append(key) or {"summary":payload["text"].upper()})))
     runtime=ControlledRuntime(ledger,AuthorizationPolicy(),workers)
-    task=runtime.submit(run_id=run.run_id,engine_id="research",operation="summarize",idempotency_key="task-1")
+    task=runtime.submit(run_id=run.run_id,engine_id="research",operation="summarize",idempotency_key="task-1",
+        input_payload={"text":"signal"})
     assert runtime.execute(task,{"text":"signal"})=={"summary":"SIGNAL"}
-    assert runtime.execute(task,{"text":"ignored"})=={"summary":"SIGNAL"}
+    assert runtime.execute(task,{"text":"signal"})=={"summary":"SIGNAL"}
+    with pytest.raises(PermissionError):
+        runtime.execute(task,{"text":"ignored"})
     assert calls==["task-1"]
     with pytest.raises(PermissionError):
         workers.register(WorkerRegistration("broker","place-order",ActionClass.EXECUTION,lambda p,k:{}))
