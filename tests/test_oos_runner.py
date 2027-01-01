@@ -109,3 +109,31 @@ def test_unexpected_ingestion_exception_writes_failure_report(tmp_path, monkeypa
     assert report["error_type"] == "RuntimeError"
     assert "synthetic archive transport failure" in report["error_message"]
     assert report["datasets_expected"] == 54
+
+
+def test_oos_replay_is_incomplete_when_any_event_is_maturity_pending():
+    from types import SimpleNamespace
+    from scripts.run_stage5_oos import replay_completion_status
+
+    replay = SimpleNamespace(
+        complete=True,
+        runs=(SimpleNamespace(events=(
+            SimpleNamespace(status="CLOSED"),
+            SimpleNamespace(status="MATURITY_PENDING"),
+        )),),
+    )
+    assert replay_completion_status(replay) == (False, 1)
+
+
+def test_oos_replay_completes_when_all_events_are_matured():
+    from types import SimpleNamespace
+    from scripts.run_stage5_oos import replay_completion_status
+
+    replay = SimpleNamespace(
+        complete=True,
+        runs=(SimpleNamespace(events=(
+            SimpleNamespace(status="CLOSED"),
+            SimpleNamespace(status="REJECTED"),
+        )),),
+    )
+    assert replay_completion_status(replay) == (True, 0)
