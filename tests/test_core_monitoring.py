@@ -114,6 +114,8 @@ def test_workflow_activity_refreshes_stale_run_clock(tmp_path):
     assert updated == latest
     from datetime import datetime
     clock = FakeClock(datetime.fromisoformat(latest.replace("Z", "+00:00")) + timedelta(seconds=30))
-    monitor = WorkflowMonitor(ledger, PhoneNotificationOutbox(path, clock=clock), clock=clock)
+    outbox = PhoneNotificationOutbox(path, clock=clock)
+    monitor = WorkflowMonitor(ledger, outbox, clock=clock)
     assert monitor.stale_runs(older_than_seconds=60) == ()
+    outbox.close()
     ledger.close()
