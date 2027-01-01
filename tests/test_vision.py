@@ -103,6 +103,60 @@ class VisionArchiveTests(unittest.TestCase):
                 archive_fetcher=lambda url: mapping.get(url),
             )
 
+
+    def test_identical_duplicate_rows_are_deduplicated_and_recorded_in_manifest(self):
+        row = ",".join([
+            str(OPEN_US), "100", "101", "99", "100", "10",
+            str(CLOSE_US), "1000", "10", "0", "0", "0",
+        ])
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("BTCUSDT-1h-2025-01.csv", row + "\\n" + row + "\\n")
+        payload = stream.getvalue()
+        checksum = hashlib.sha256(payload).hexdigest().encode()
+        monthly = "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
+        mapping = {monthly: payload, monthly + ".CHECKSUM": checksum}
+
+        candles, manifest, missing = fetch_vision_history(
+            "BTCUSDT", "1h", OPEN_MS, OPEN_MS + DAY_MS,
+            "2026-12-30T00:00:00Z",
+            archive_fetcher=lambda url: mapping.get(url),
+        )
+        self.assertEqual(len(candles), 1)
+        self.assertEqual(manifest.row_count, 1)
+        self.assertEqual(manifest.duplicate_rows_removed, 1)
+        self.assertEqual(len(manifest.duplicate_open_time_details), 1)
+        detail = manifest.duplicate_open_time_details[0]
+        self.assertEqual(detail["open_time_ms"], OPEN_MS)
+        self.assertTrue(detail["identical_values"])
+        self.assertEqual(detail["sources"], ["BTCUSDT-1h-2025-01.zip"] * 2)
+        self.assertEqual(missing, ())
+
+    def test_conflicting_duplicate_rows_fail_closed(self):
+        first = ",".join([
+            str(OPEN_US), "100", "101", "99", "100", "10",
+            str(CLOSE_US), "1000", "10", "0", "0", "0",
+        ])
+        conflict = ",".join([
+            str(OPEN_US), "100", "102", "99", "101", "11",
+            str(CLOSE_US), "1100", "11", "0", "0", "0",
+        ])
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("BTCUSDT-1h-2025-01.csv", first + "\\n" + conflict + "\\n")
+        payload = stream.getvalue()
+        checksum = hashlib.sha256(payload).hexdigest().encode()
+        monthly = "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
+        mapping = {monthly: payload, monthly + ".CHECKSUM": checksum}
+
+        from atl_replay.vision import BinanceRetrievalError
+        with self.assertRaisesRegex(BinanceRetrievalError, "conflicting duplicate candle open_time"):
+            fetch_vision_history(
+                "BTCUSDT", "1h", OPEN_MS, OPEN_MS + DAY_MS,
+                "2026-12-30T00:00:00Z",
+                archive_fetcher=lambda url: mapping.get(url),
+            )
+
     def test_retrieval_timestamp_must_include_timezone(self):
         with self.assertRaisesRegex(ValueError, "explicit UTC offset"):
             fetch_vision_history(
