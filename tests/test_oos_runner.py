@@ -60,7 +60,7 @@ def test_final_archive_preflight_checks_all_symbols_and_intervals():
         calls.append(url)
         return b"a" * 64
 
-    assert check_final_daily_archives(archive_fetcher=available) == []
+    assert check_final_daily_archives(archive_fetcher=available, request_spacing_seconds=0) == []
     assert len(calls) == 54
     assert all("2026-12-31.zip.CHECKSUM" in url for url in calls)
 
@@ -74,7 +74,7 @@ def test_final_archive_preflight_reports_missing_sidecars():
         calls += 1
         return None if calls == 1 else b"b" * 64
 
-    unavailable = check_final_daily_archives(archive_fetcher=missing_one)
+    unavailable = check_final_daily_archives(archive_fetcher=missing_one, request_spacing_seconds=0)
     assert calls == 54
     assert len(unavailable) == 1
     assert unavailable[0]["reason"] == "checksum_not_published"
