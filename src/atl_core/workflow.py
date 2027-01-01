@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import hashlib, json
 from typing import Any
-from .sqlite_support import new_lock, open_sqlite, serialized
+from .sqlite_support import new_lock, open_sqlite, record_schema_version, serialized
 from uuid import uuid4
 
 class WorkflowStatus(str, Enum):
@@ -71,6 +71,7 @@ class WorkflowLedger:
         BEGIN SELECT RAISE(ABORT, 'workflow events are append-only'); END;
         """)
         self._db.commit()
+        record_schema_version(self._db, component="workflow_ledger", version=1, description="append-only workflow events and hash chain")
 
     @serialized
     def create_run(self, workflow_name: str, *, run_id: str | None = None) -> WorkflowRun:
