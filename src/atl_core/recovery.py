@@ -153,16 +153,15 @@ class RecoveryController:
         if not isinstance(auto_resume, bool):
             raise ValueError("auto_resume must be a boolean")
         run = self.ledger.get_run(run_id)
+        recovery_id = str(uuid4())
         if run.status is WorkflowStatus.RUNNING:
             run = self.ledger.transition(
                 run_id, WorkflowStatus.RECOVERY_REQUIRED,
-                idempotency_key="recovery:detected",
+                idempotency_key=f"recovery:{recovery_id}:detected",
                 reason="recovery controller inspected an interrupted RUNNING workflow",
             )
         if run.status is not WorkflowStatus.RECOVERY_REQUIRED:
             raise ValueError("recovery is only available for RUNNING or RECOVERY_REQUIRED workflows")
-
-        recovery_id = str(uuid4())
         decisions = self.inspect_run(workflow, run_id)
         self.ledger.append_event(
             run_id, "recovery.inspected",
@@ -240,30 +239,51 @@ class RecoveryController:
                     idempotency_key=f"recovery:{recovery_id}:manual:{step_id}",
                 )
                 continue
-            if decision.action is RecoveryAction.WAITING_FOR_DEPENDENCIES:
-                # A prerequisite may have been recovered earlier in this same pass.
-                pass
             if decision.action is RecoveryAction.COMPLETED:
                 continue
 
-            payload = {
-                "inputs": step.payload,
-                "dependency_results": {dep: results[dep] for dep in step.depends_on},
-            }
+            dependency_results = {dep: results[dep] for dep in step.depends_on}
+            payload = {"inputs": step.payload, "dependency_results": dependency_results}
+            starts = 0
+            skipped_before = False
             allow_replay = decision.action is RecoveryAction.SAFE_TO_REPLAY
-            if submitted is not None and "input_payload" in submitted[1] and decision.action is not RecoveryAction.WAITING_FOR_DEPENDENCIES:
-                payload = submitted[1]["input_payload"]
+            if submitted is not None:
+                task_events = by_task.get(submitted[1]["task_id"], [])
+                starts = len([1 for event, _ in task_events if event["event_type"] == "task.started"])
+                skipped_before = any(event["event_type"] == "task.skipped" for event, _ in task_events)
+
+            if decision.action is RecoveryAction.WAITING_FOR_DEPENDENCIES and starts > 0:
+                try:
+                    worker = self.runtime.workers.get(step.engine_id, step.operation)
+                    replay_allowed = worker.replay_safe and submitted is not None and "input_payload" in submitted[1]
+                except KeyError:
+                    replay_allowed = False
+                if replay_allowed:
+                    allow_replay = True
+                    payload = submitted[1]["input_payload"]
+                    self.ledger.append_event(
+                        run_id, "recovery.decision_revised",
+                        {"recovery_id": recovery_id, "step_id": step_id,
+                         "action": RecoveryAction.SAFE_TO_REPLAY.value,
+                         "reason": "dependencies completed earlier in this recovery pass"},
+                        idempotency_key=f"recovery:{recovery_id}:decision-revised:{step_id}",
+                    )
+                else:
+                    manual.append(step_id)
+                    continue
+
+            if decision.action in (RecoveryAction.SAFE_TO_REPLAY, RecoveryAction.SAFE_TO_RESUME):
+                if submitted is not None and "input_payload" in submitted[1] and not skipped_before:
+                    payload = submitted[1]["input_payload"]
+
             use_new_submission = (
                 submitted is None
                 or (submitted is not None and "input_payload" not in submitted[1])
-                or any(event["event_type"] == "task.skipped" for event, _ in task_events)
-                or decision.action is RecoveryAction.WAITING_FOR_DEPENDENCIES
+                or skipped_before
+                or (decision.action is RecoveryAction.WAITING_FOR_DEPENDENCIES and starts == 0)
             )
             if use_new_submission:
-                task_key = (
-                    f"{key}:recovery:{recovery_id}"
-                    if submitted is not None else key
-                )
+                task_key = f"{key}:recovery:{recovery_id}" if submitted is not None else key
                 task = self.runtime.submit(
                     run_id=run_id,
                     engine_id=step.engine_id,
@@ -283,6 +303,7 @@ class RecoveryController:
             if task.state is TaskState.BLOCKED:
                 blocked.append(step_id)
                 continue
+            prepared = None
             try:
                 prepared = self.runtime.prepare(
                     task, payload, allow_replay=allow_replay,
@@ -294,7 +315,7 @@ class RecoveryController:
                 resumed.append(step_id)
             except Exception as exc:
                 try:
-                    self.runtime.record_failed(task, exc, attempt=getattr(locals().get("prepared", None), "attempt", 1))
+                    self.runtime.record_failed(task, exc, attempt=prepared.attempt if prepared else 1)
                 except Exception:
                     pass
                 failed.append(step_id)
