@@ -111,7 +111,7 @@ class VisionArchiveTests(unittest.TestCase):
         ])
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("BTCUSDT-1h-2025-01.csv", row + "\\n" + row + "\\n")
+            archive.writestr("BTCUSDT-1h-2025-01.csv", row + "\n" + row + "\n")
         payload = stream.getvalue()
         checksum = hashlib.sha256(payload).hexdigest().encode()
         monthly = "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
@@ -143,7 +143,7 @@ class VisionArchiveTests(unittest.TestCase):
         ])
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("BTCUSDT-1h-2025-01.csv", first + "\\n" + conflict + "\\n")
+            archive.writestr("BTCUSDT-1h-2025-01.csv", first + "\n" + conflict + "\n")
         payload = stream.getvalue()
         checksum = hashlib.sha256(payload).hexdigest().encode()
         monthly = "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
