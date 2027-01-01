@@ -182,12 +182,28 @@ class WorkflowOrchestrator:
             self.runtime.record_cancelled(task, reason)
             states[step.step_id] = "CANCELLED"
 
+        def finish_future(future: Future, item: _RunningTask) -> None:
+            try:
+                result = future.result()
+            except Exception as exc:
+                self.runtime.record_failed(item.task, exc)
+                states[item.step.step_id] = "FAILED"
+            else:
+                self.runtime.record_completed(item.prepared, result)
+                results[item.step.step_id] = result
+                states[item.step.step_id] = "COMPLETED"
+
         def stop_running(reason: str) -> None:
             nonlocal detached_workers
             for future, item in list(running.items()):
-                if future.cancel():
+                if future.done():
+                    finish_future(future, item)
+                elif future.cancel():
                     self.runtime.record_cancelled(item.task, reason)
                     states[item.step.step_id] = "CANCELLED"
+                elif future.done():
+                    # The worker completed during the cancellation race. Preserve its real result.
+                    finish_future(future, item)
                 else:
                     self.runtime.record_recovery_required(item.task, reason)
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
@@ -302,15 +318,7 @@ class WorkflowOrchestrator:
 
                 for future in done:
                     item = running.pop(future)
-                    try:
-                        result = future.result()
-                    except Exception as exc:
-                        self.runtime.record_failed(item.task, exc)
-                        states[item.step.step_id] = "FAILED"
-                    else:
-                        self.runtime.record_completed(item.prepared, result)
-                        results[item.step.step_id] = result
-                        states[item.step.step_id] = "COMPLETED"
+                    finish_future(future, item)
 
                 # Per-step timeout. A running Python thread cannot be killed safely.
                 now = time.monotonic()
@@ -323,6 +331,9 @@ class WorkflowOrchestrator:
                         if future.cancel():
                             self.runtime.record_cancelled(item.task, "step timeout before worker began")
                             states[item.step.step_id] = "CANCELLED"
+                        elif future.done():
+                            # The worker completed during the timeout race. Preserve its real result.
+                            finish_future(future, item)
                         else:
                             self.runtime.record_recovery_required(
                                 item.task, "step timeout; worker thread may still be running; automatic replay withheld"
