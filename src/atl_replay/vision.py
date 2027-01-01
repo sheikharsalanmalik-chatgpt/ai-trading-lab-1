@@ -304,14 +304,14 @@ def check_history_archive_sidecars(
                 monthly_ok = False
                 if use_monthly:
                     checked_monthly += 1
+                    issues_before = len(missing_or_invalid)
                     monthly_ok = check_sidecar(monthly_url, symbol, interval, "monthly")
                     if monthly_ok:
                         current_month = next_month
                         continue
                     # Only an unpublished monthly sidecar falls back to daily.
-                    # Invalid digests and transport errors remain hard failures.
-                    last_issue = missing_or_invalid[-1] if missing_or_invalid else {}
-                    if last_issue and last_issue.get("archive_kind") == "monthly":
+                    # A newly recorded invalid digest or transport error is a hard failure.
+                    if len(missing_or_invalid) > issues_before:
                         current_month = next_month
                         continue
 
