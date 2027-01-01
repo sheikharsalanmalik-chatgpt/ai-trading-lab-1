@@ -68,7 +68,8 @@ def _decode_envelope(value: str) -> HandoffEnvelope:
 class MessageBus:
     """Durable-in-process fan-out queue; SQLite is a local reference backend."""
 
-    def __init__(self, database: str = ":memory:") -> None:
+    def __init__(self, database: str = ":memory:", *, clock=None) -> None:
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._db = sqlite3.connect(database, timeout=10)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
@@ -77,6 +78,15 @@ class MessageBus:
 
     def close(self) -> None:
         self._db.close()
+
+    def _now_datetime(self) -> datetime:
+        value = self._clock()
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() != timedelta(0):
+            raise ValueError("bus clock must return an explicitly UTC datetime")
+        return value.astimezone(timezone.utc)
+
+    def _now_utc(self) -> str:
+        return _format_utc(self._now_datetime())
 
     def _initialize(self) -> None:
         self._db.executescript("""
@@ -150,17 +160,18 @@ class MessageBus:
         source_engines: Iterable[str] = (),
         replay_from_sequence: int | None = None,
         max_attempts: int = 5,
-        now_utc: str,
     ) -> int:
         if not isinstance(consumer_id, str) or not consumer_id.strip():
             raise ValueError("consumer_id is required")
+        if isinstance(record_types, str) or isinstance(source_engines, str):
+            raise ValueError("subscription filters must be iterables of strings, not a single string")
         types = tuple(sorted(set(record_types)))
         engines = tuple(sorted(set(source_engines)))
         if any(not isinstance(x, str) or not x.strip() for x in types + engines):
             raise ValueError("subscription filters must contain non-empty strings")
         if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer")
-        now = _format_utc(_parse_utc(now_utc, "now_utc"))
+        now = self._now_utc()
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
             if replay_from_sequence is None:
@@ -189,12 +200,12 @@ class MessageBus:
                     self._insert_delivery(consumer_id, row["message_id"], max_attempts, now)
         return start_sequence
 
-    def publish(self, envelope: HandoffEnvelope, *, idempotency_key: str, published_at_utc: str) -> str:
+    def publish(self, envelope: HandoffEnvelope, *, idempotency_key: str) -> str:
         if not isinstance(envelope, HandoffEnvelope):
             raise TypeError("publish accepts only HandoffEnvelope records")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip():
             raise ValueError("idempotency_key is required")
-        published = _format_utc(_parse_utc(published_at_utc, "published_at_utc"))
+        published = self._now_utc()
         encoded = canonical_json(envelope)
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
@@ -255,7 +266,6 @@ class MessageBus:
         consumer_id: str,
         *,
         worker_id: str,
-        now_utc: str,
         lease_seconds: int = 60,
         limit: int = 1,
     ) -> list[Delivery]:
@@ -265,7 +275,7 @@ class MessageBus:
             raise ValueError("lease_seconds must be a positive integer")
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
-        now_dt = _parse_utc(now_utc, "now_utc")
+        now_dt = self._now_datetime()
         now = _format_utc(now_dt)
         expires = _format_utc(now_dt + timedelta(seconds=lease_seconds))
         with self._db:
@@ -315,8 +325,8 @@ class MessageBus:
                 claimed.append(row["message_id"])
             return [self._get_delivery(consumer_id, message_id) for message_id in claimed]
 
-    def acknowledge(self, consumer_id: str, message_id: str, *, worker_id: str, now_utc: str) -> bool:
-        now = _format_utc(_parse_utc(now_utc, "now_utc"))
+    def acknowledge(self, consumer_id: str, message_id: str, *, worker_id: str) -> bool:
+        now = self._now_utc()
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
             row = self._delivery_row(consumer_id, message_id)
@@ -338,7 +348,6 @@ class MessageBus:
         message_id: str,
         *,
         worker_id: str,
-        now_utc: str,
         error: str,
         retry_delay_seconds: int = 0,
     ) -> DeliveryStatus:
@@ -346,7 +355,7 @@ class MessageBus:
             raise ValueError("error is required")
         if not isinstance(retry_delay_seconds, int) or isinstance(retry_delay_seconds, bool) or retry_delay_seconds < 0:
             raise ValueError("retry_delay_seconds must be a non-negative integer")
-        now_dt = _parse_utc(now_utc, "now_utc")
+        now_dt = self._now_datetime()
         now = _format_utc(now_dt)
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
@@ -374,10 +383,10 @@ class MessageBus:
                                 "available_at_utc": available})
         return status
 
-    def redrive(self, consumer_id: str, message_id: str, *, now_utc: str, reason: str) -> None:
+    def redrive(self, consumer_id: str, message_id: str, *, reason: str) -> None:
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("redrive reason is required")
-        now = _format_utc(_parse_utc(now_utc, "now_utc"))
+        now = self._now_utc()
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
             row = self._delivery_row(consumer_id, message_id)
