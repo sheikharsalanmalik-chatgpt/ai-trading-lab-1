@@ -85,3 +85,10 @@ Reference: https://data.coindesk.com/order-book
 ## Selection decision
 
 No provider is selected. The current evidence-file loader and replay gate remain provider-neutral. Any future adapter must pass coverage, point-in-time timestamp, provenance, licensing and cost checks before it can supply PASS evidence.
+
+
+## Updated Binance Vision terms clarification — 2 Jan 2027
+
+The current Binance Vision Dataset Terms v1.1 (21 Dec 2026) and accompanying FAQ clarify that purely personal, non-production historical backtesting and personal trading on the user's own account with the user's own funds are permitted, subject to the terms. The FAQ also distinguishes the user's own permitted storage/retention from an external processor's obligations: the user may retain data and derived records for permitted use, while a cloud/AI provider acting as processor must not retain inputs or derived research beyond processing, train on them, use them for its own purposes, or make them available to others. Non-commercial publication of aggregate statistics/charts is permitted only under the stated free/no-ad/no-paywall/no-lead-generation conditions, with attribution and applicable ShareAlike terms. See [terms v1.1](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md), [FAQ](https://github.com/binance/binance-public-data/blob/master/FAQ.md), and [FAQ PDF](https://data.binance.vision/faq.pdf).
+
+This clarification does not select a market-quality provider. Historical spread/depth, token identity, circulating supply/unlocks and point-in-time universe membership still require timestamp-matched, source-backed evidence. No subscription or paid provider is approved. The full OOS cloud workflow remains gated until its processor/log retention and export controls are reviewed; a separate checksum-only preflight does not download candle archives.
