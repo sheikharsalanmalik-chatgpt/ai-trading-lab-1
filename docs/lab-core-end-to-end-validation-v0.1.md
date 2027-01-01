@@ -20,6 +20,7 @@
 - A transient bus failure is recorded in the workflow ledger as handoff.publish_failed. Calling publish_report again with the same WorkflowExecutionReport safely retries.
 - Repeated publication returns the same message ID and does not create duplicate bus messages.
 - A successful step handoff is published before a dependent step is scheduled. This allows downstream work to consume upstream findings during the same workflow.
+- If the durable handoff fails, the completed step is marked RECOVERY_REQUIRED and its dependents are skipped. After publication is repaired, the recovery controller can resume those dependent steps.
 - Recovered results can be published through the same publish_report path after a durable recovery completion.
 
 ## Stage 5 adapter boundary
