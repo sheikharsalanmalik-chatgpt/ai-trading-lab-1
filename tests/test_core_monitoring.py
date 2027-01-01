@@ -102,3 +102,18 @@ def test_phone_outbox_retries_failed_delivery_with_audited_history(tmp_path):
     event_types = [event["event_type"] for event in outbox.events(notification_id)]
     assert event_types == ["ENQUEUED", "FAILED", "RETRY_REQUESTED", "DELIVERED"]
     outbox.close()
+
+def test_workflow_activity_refreshes_stale_run_clock(tmp_path):
+    path = str(tmp_path / "activity.sqlite")
+    ledger = WorkflowLedger(path)
+    run = ledger.create_run("active-test@1.0")
+    ledger.transition(run.run_id, WorkflowStatus.RUNNING, idempotency_key="start")
+    ledger.append_event(run.run_id, "worker.heartbeat", {"worker_id": "worker-1"}, idempotency_key="heartbeat-1")
+    latest = ledger.events(run.run_id)[-1]["created_at_utc"]
+    updated = ledger.get_run(run.run_id).updated_at_utc
+    assert updated == latest
+    from datetime import datetime
+    clock = FakeClock(datetime.fromisoformat(latest.replace("Z", "+00:00")) + timedelta(seconds=30))
+    monitor = WorkflowMonitor(ledger, PhoneNotificationOutbox(path, clock=clock), clock=clock)
+    assert monitor.stale_runs(older_than_seconds=60) == ()
+    ledger.close()
