@@ -162,7 +162,7 @@ def build_symbol_event_ledger(
         signal_1h = one_h[signal.signal_index_1h]
         signal_4h = four_h[asset_idx] if asset_idx is not None else None
         signal_context = {
-            "signal_time_basis": "completed_retest_utc_close_boundary" if signal.family == "Breakout Confirmation" else "synchronized_completed_utc_close_boundary",
+            "signal_time_basis": "synchronized_completed_utc_close_boundary",
             "signal_time_ms": signal.signal_time_ms,
             "signal_index_1h": signal.signal_index_1h,
             "signal_index_4h": asset_idx,
