@@ -265,6 +265,8 @@ class ControlledRuntime:
 
     def execute(self, task: Task, payload: dict) -> dict:
         self._validate_submitted_task(task)
+        if not isinstance(payload, dict) or canonical_json(payload) != canonical_json(task.input_payload):
+            raise PermissionError("execution payload does not match the durable submitted input")
         events = self._task_events(task)
         completed = [
             event_payload for event, event_payload in events
