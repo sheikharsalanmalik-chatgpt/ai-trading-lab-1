@@ -282,7 +282,7 @@ class WorkflowMonitor:
         )
         recovery_ids = tuple(sorted({
             json.loads(event["payload_json"]).get("task_id")
-            for event in events if event["event_type"] == "task.recovery_required"
+            for event in events if event["event_type"] in ("task.recovery_required", "recovery.manual_review_required")
         } - {None}))
         return RunHealthSnapshot(
             run_id=run.run_id, workflow_name=run.workflow_name, status=run.status.value,
