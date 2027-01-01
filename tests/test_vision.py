@@ -62,6 +62,35 @@ class VisionArchiveTests(unittest.TestCase):
         self.assertEqual(manifest.trailing_missing_candles, 23)
         self.assertEqual(missing, ())
 
+    def test_monthly_archive_with_unpublished_checksum_falls_back_to_verified_daily(self):
+        payload = zip_payload()
+        checksum = hashlib.sha256(payload).hexdigest().encode()
+        monthly = "https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
+        daily = "https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01-01.zip"
+        mapping = {
+            monthly: payload,
+            # Monthly checksum is unpublished, so the monthly archive is not trusted.
+            daily: payload,
+            daily + ".CHECKSUM": checksum,
+        }
+        requested = []
+
+        def fetch(url):
+            requested.append(url)
+            return mapping.get(url)
+
+        candles, manifest, missing = fetch_vision_history(
+            "BTCUSDT", "1h", OPEN_MS, OPEN_MS + DAY_MS,
+            "2026-12-30T00:00:00Z",
+            archive_fetcher=fetch,
+        )
+        self.assertEqual(len(candles), 1)
+        self.assertIn(monthly + ".CHECKSUM", requested)
+        self.assertIn(daily, requested)
+        self.assertEqual(manifest.source_artifact_hashes[0][0], "BTCUSDT-1h-2025-01-01.zip")
+        self.assertEqual(manifest.source_artifact_hashes[0][1], checksum.decode())
+        self.assertEqual(missing, ())
+
     def test_archive_checksum_mismatch_fails_closed(self):
         payload = zip_payload()
         mapping = {
