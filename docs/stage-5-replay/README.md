@@ -2,7 +2,7 @@
 
 Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29 Dec 2026** and the immutable **Five Crypto Strategy Families — Executable Rules v1.0**.
 
-## Current status — 31 Dec 2026
+## Current status — 2 Jan 2027
 
 - Contract: approved.
 - Deterministic indicators, candle validation, family signal generation and family-aware execution primitives: implemented.
@@ -10,6 +10,8 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 - Event-level ledger, symbol replay and cohort orchestration across configured horizons/cost scenarios: implemented; full 27-symbol execution has not yet been run.
 - Manual OOS replay runner and GitHub Actions workflow: committed on the draft PR branch. The fixed date gate has been replaced with a live check of all 54 final-day checksum sidecars; the runner proceeds as soon as they are published. For elapsed months it prefers a completed monthly archive for efficiency, falling back to daily files if the monthly archive is not yet published. The hosted workflow now requires an explicit `cloud_processing_authorized=true` dispatch input and no longer uploads replay reports or event ledgers as retained workflow artifacts. The runner writes compact outputs only to its execution directory.
 - GitHub Actions: latest verified hosted run passed **63 tests** (run 52820802262, 31 Dec 2026). This includes monthly-archive preference, walk-forward planner input validation and archive retrieval timestamp validation. CI also smoke-checks the OOS runner CLI.
+- Standalone checksum-only preflight CLI and manual workflow are proposed in PR #12. It checks the 54 final-day sidecars without downloading candle ZIPs or running replay. GitHub requires the workflow_dispatch file to exist on the default branch before it can be manually triggered.
+- Binance Vision Terms v1.1/FAQ (21 Dec 2026) permit personal non-production backtesting and own-funds trading, with strict processor-only rules for external cloud/AI providers and specific conditions for aggregate publication. See `docs/stage5-data-processing-compliance-v1.1.md`.
 - Stage 5 acceptance: **IN PROGRESS / NOT PASSED**. Paper gate remains closed.
 
 ## Verified implementation details
