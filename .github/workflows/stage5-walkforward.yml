@@ -1,0 +1,82 @@
+name: Stage 5 rolling walk-forward validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_personal_research:
+        description: "Run the approved personal-use historical walk-forward test"
+        required: true
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/stage5-walkforward.yml"
+      - "scripts/run_stage5_walkforward.py"
+      - "src/atl_replay/walkforward.py"
+
+permissions:
+  contents: read
+
+jobs:
+  rolling-walkforward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Confirm personal research run
+        env:
+          APPROVED: ${{ inputs.run_personal_research }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$APPROVED" != "true" ]]; then
+            echo "Manual walk-forward run not confirmed."
+            exit 1
+          fi
+          echo "Starting frozen Stage 5 rolling walk-forward validation."
+
+      - name: Check out approved code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install replay package
+        run: python -m pip install -e .
+
+      - name: Retrieve, validate and run five walk-forward folds
+        run: |
+          set +e
+          umask 077
+          python scripts/run_stage5_walkforward.py --output-dir /tmp/stage5-walkforward-output > /tmp/stage5-walkforward-runner-output.log 2>&1
+          runner_status=$?
+          if [[ "$runner_status" -ne 0 ]]; then
+            echo "Stage 5 walk-forward run incomplete or failed; detailed diagnostics remain on the ephemeral runner."
+            exit "$runner_status"
+          fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("/tmp/stage5-walkforward-output/stage5_walkforward_summary.json").read_text())
+          print(json.dumps({
+              "status": report["status"],
+              "folds": report["fold_count"],
+              "events": report["total_events"],
+              "runs": report["symbol_runs"],
+              "pending": report["maturity_pending_events"],
+              "errors": len(report["errors"]),
+              "benchmark_issues": report["benchmark_issue_count"],
+          }, sort_keys=True))
+          PY
+
+      - name: Publish compact walk-forward result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage5-walkforward-summary
+          path: |
+            /tmp/stage5-walkforward-output/stage5_walkforward_summary.json
+            /tmp/stage5-walkforward-output/stage5_walkforward_ingestion_report.json
+          if-no-files-found: ignore
+          retention-days: 1
