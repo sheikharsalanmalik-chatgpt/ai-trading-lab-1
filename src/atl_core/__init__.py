@@ -2,6 +2,7 @@
 from .adapters import AdapterGateway, AdapterRegistration, EngineAdapter, ReplayV02Adapter
 from .contracts import HandoffEnvelope, canonical_json
 from .governance import Approval, ApprovalStore
+from .messaging import Delivery, DeliveryStatus, MessageBus, MessageConflict
 from .identity import CanonicalEntity, EntityType, ExternalIdentifier, IdentityConfidence, InstrumentIdentity, wallet_identifier_key
 from .observability import RuntimeReport, build_run_report
 from .orchestration import WorkflowPlan, WorkflowStep, topological_order
