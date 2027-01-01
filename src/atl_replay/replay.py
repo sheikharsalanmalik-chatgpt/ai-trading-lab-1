@@ -11,6 +11,7 @@ from .execution import apply_entry_cooldown, simulate_family_trade
 from .ledger import ReplayEvent, ledger_sha256
 from .signals import Signal, generate_signals
 from .ingestion import FROZEN_COHORT
+from .quality import QualityGateResult, MarketQualityPolicy, evaluate_signal_quality
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,7 @@ def build_symbol_event_ledger(
     slippage_bps_per_side: int,
     dataset_hash: str,
     fee_bps_per_side: int = 10,
+    quality_results_by_signal: dict[tuple[str, int], QualityGateResult] | None = None,
 ) -> SymbolReplayResult:
     """Convert all in-window raw signals into retained trade/rejection events."""
     if horizon_hours not in (24, 336):
@@ -113,7 +115,27 @@ def build_symbol_event_ledger(
         s for s in signals
         if s.symbol == symbol and oos_start_ms <= s.signal_time_ms < oos_end_ms
     ]
-    decisions = apply_entry_cooldown(in_window)
+    if quality_results_by_signal is None:
+        decisions = apply_entry_cooldown(in_window)
+    else:
+        quality_passed = [
+            signal for signal in in_window
+            if quality_results_by_signal.get((signal.symbol, signal.signal_time_ms)) is not None
+            and quality_results_by_signal[(signal.symbol, signal.signal_time_ms)].eligible
+        ]
+        decisions = apply_entry_cooldown(quality_passed)
+        decisions.extend({
+            "signal": signal,
+            "status": "QUALITY_REJECTED",
+            "reason": "MARKET_QUALITY_" + quality_results_by_signal.get(
+                (signal.symbol, signal.signal_time_ms),
+                QualityGateResult(signal.symbol, "NOT_EVALUABLE", ("evidence_missing_for_signal_time",), None, ()),
+            ).status,
+        } for signal in in_window if signal not in quality_passed)
+        decisions.sort(key=lambda row: (
+            row["signal"].entry_time_ms, row["signal"].symbol,
+            row["signal"].family, row["signal"].signal_time_ms,
+        ))
     btc_ema50 = ema([c.close for c in btc_four_h], 50)
     btc_atr14 = atr(btc_four_h, 14)
     asset_ema50 = ema([c.close for c in four_h], 50)
@@ -191,8 +213,24 @@ def build_symbol_event_ledger(
             "btc_regime": btc_regime,
             "asset_volatility_regime": asset_volatility,
         }
+        quality_result = (
+            quality_results_by_signal.get(
+                (signal.symbol, signal.signal_time_ms),
+                QualityGateResult(signal.symbol, "NOT_EVALUABLE", ("evidence_missing_for_signal_time",), None, ()),
+            )
+            if quality_results_by_signal is not None else None
+        )
+        if quality_result is not None:
+            signal_context["market_quality_gate"] = {
+                "status": quality_result.status,
+                "reasons": list(quality_result.reasons),
+                "evidence_as_of_ms": quality_result.evidence_as_of_ms,
+                "source_ids": list(quality_result.source_ids),
+            }
 
         if decision["status"] == "COOLDOWN_REJECTED":
+            result = {"status": "REJECTED", "reason": decision["reason"]}
+        elif decision["status"] == "QUALITY_REJECTED":
             result = {"status": "REJECTED", "reason": decision["reason"]}
         else:
             result = simulate_family_trade(
@@ -368,6 +406,8 @@ def run_cohort_replay(
     slippage_scenarios: Sequence[int] = (5, 10, 20),
     fee_bps_per_side: int = 10,
     symbols: Sequence[str] | None = None,
+    quality_evidence_by_signal: dict[tuple[str, int], object] | None = None,
+    quality_policy: MarketQualityPolicy | None = None,
 ) -> CohortReplayResult:
     """Run every symbol independently across both horizons and three costs.
 
@@ -385,6 +425,8 @@ def run_cohort_replay(
         raise ValueError("slippage_scenarios must contain 5, 10 and/or 20")
     if fee_bps_per_side != 10:
         raise ValueError("v0.2 requires 10 bps taker fee per side")
+    if (quality_evidence_by_signal is None) != (quality_policy is None):
+        raise ValueError("quality evidence and quality policy must be supplied together")
 
     required_benchmarks = ("BTCUSDT", "ETHUSDT")
     for benchmark in required_benchmarks:
@@ -408,6 +450,13 @@ def run_cohort_replay(
                 raise ValueError("BTC 4h benchmark candles are not aligned to every asset 4h candle")
             # generate_signals validates contiguous inputs and exact close alignment.
             signals = generate_signals(symbol, one_h, four_h, btc_four_h, eth_four_h)
+            quality_results = None
+            if quality_evidence_by_signal is not None:
+                _, quality_results = evaluate_signal_quality(
+                    [signal for signal in signals if oos_start_ms <= signal.signal_time_ms < oos_end_ms],
+                    quality_evidence_by_signal,
+                    quality_policy,
+                )
             hash_keys = [
                 (symbol, "1h"), (symbol, "4h"),
                 ("BTCUSDT", "1h"), ("BTCUSDT", "4h"),
@@ -432,6 +481,7 @@ def run_cohort_replay(
                         slippage_bps_per_side=slippage,
                         dataset_hash=data_hash,
                         fee_bps_per_side=fee_bps_per_side,
+                        quality_results_by_signal=quality_results,
                     ))
         except Exception as exc:
             errors.append({
