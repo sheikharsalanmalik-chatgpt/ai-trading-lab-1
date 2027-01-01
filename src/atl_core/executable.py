@@ -14,6 +14,7 @@ import json
 import math
 import time
 from typing import Any
+from uuid import uuid4
 
 from .orchestration import WorkflowPlan, WorkflowStep, topological_order
 from .policy import ActionClass
@@ -100,20 +101,42 @@ class _RunningTask:
     prepared: Any
     started_monotonic: float
     deadline_monotonic: float | None
+    lease_id: str
+    owner_id: str
+    lease_expires_at_utc: str
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _utc_after(seconds: float) -> str:
+    from datetime import timedelta
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+
 class WorkflowOrchestrator:
     """Runs validated DAGs with bounded parallelism and fail-closed recovery."""
 
-    def __init__(self, runtime: ControlledRuntime, *, max_workers: int = 4) -> None:
+    def __init__(
+        self,
+        runtime: ControlledRuntime,
+        *,
+        max_workers: int = 4,
+        default_task_timeout_seconds: float | None = 300,
+    ) -> None:
         if not isinstance(max_workers, int) or isinstance(max_workers, bool) or max_workers < 1:
             raise ValueError("max_workers must be a positive integer")
+        if default_task_timeout_seconds is not None and (
+            not isinstance(default_task_timeout_seconds, (int, float))
+            or isinstance(default_task_timeout_seconds, bool)
+            or not math.isfinite(float(default_task_timeout_seconds))
+            or default_task_timeout_seconds <= 0
+        ):
+            raise ValueError("default_task_timeout_seconds must be positive when supplied")
         self.runtime = runtime
         self.max_workers = max_workers
+        self.default_task_timeout_seconds = default_task_timeout_seconds
         self.ledger = runtime.ledger
 
     def execute(
@@ -183,21 +206,37 @@ class WorkflowOrchestrator:
             self.runtime.record_cancelled(task, reason)
             states[step.step_id] = "CANCELLED"
 
+        def record_lease_released(item: _RunningTask, reason: str) -> None:
+            self.ledger.append_event(run_id, "task.lease_released",
+                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                 "owner_id": item.owner_id, "reason": reason},
+                idempotency_key=item.task.idempotency_key + ":lease-released")
+
+        def record_lease_expired(item: _RunningTask, reason: str) -> None:
+            self.ledger.append_event(run_id, "task.lease_expired",
+                {"task_id": item.task.task_id, "lease_id": item.lease_id,
+                 "owner_id": item.owner_id, "reason": reason,
+                 "lease_expires_at_utc": item.lease_expires_at_utc},
+                idempotency_key=item.task.idempotency_key + ":lease-expired")
+
         def finish_future(future: Future, item: _RunningTask) -> None:
             try:
                 result = future.result()
             except Exception as exc:
                 self.runtime.record_failed(item.task, exc)
+                record_lease_released(item, "worker_failed")
                 states[item.step.step_id] = "FAILED"
             else:
                 try:
                     self.runtime.record_completed(item.prepared, result)
                 except Exception as exc:
+                    record_lease_expired(item, f"result_persistence_failed:{type(exc).__name__}")
                     self.runtime.record_recovery_required(
                         item.task, f"worker returned but result persistence failed: {type(exc).__name__}"
                     )
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
                 else:
+                    record_lease_released(item, "worker_completed")
                     results[item.step.step_id] = result
                     states[item.step.step_id] = "COMPLETED"
 
@@ -208,11 +247,13 @@ class WorkflowOrchestrator:
                     finish_future(future, item)
                 elif future.cancel():
                     self.runtime.record_cancelled(item.task, reason)
+                    record_lease_released(item, "cancelled_before_worker_start")
                     states[item.step.step_id] = "CANCELLED"
                 elif future.done():
                     # The worker completed during the cancellation race. Preserve its real result.
                     finish_future(future, item)
                 else:
+                    record_lease_expired(item, reason)
                     self.runtime.record_recovery_required(item.task, reason)
                     states[item.step.step_id] = "RECOVERY_REQUIRED"
                     detached_workers = True
@@ -297,9 +338,28 @@ class WorkflowOrchestrator:
                             scheduled = True
                             break
                         now = time.monotonic()
-                        task_deadline = now + step.timeout_seconds if step.timeout_seconds is not None else None
+                        effective_timeout = (
+                            step.timeout_seconds
+                            if step.timeout_seconds is not None
+                            else self.default_task_timeout_seconds
+                        )
+                        task_deadline = now + effective_timeout if effective_timeout is not None else None
+                        lease_id = str(uuid4())
+                        owner_id = f"{step.engine_id}:{step.operation}"
+                        lease_expiry = (
+                            _utc_after(effective_timeout)
+                            if effective_timeout is not None
+                            else "NO_EXPIRY"
+                        )
+                        self.ledger.append_event(run_id, "task.lease_acquired",
+                            {"task_id": task.task_id, "lease_id": lease_id,
+                             "owner_id": owner_id, "lease_expires_at_utc": lease_expiry},
+                            idempotency_key=task.idempotency_key + ":lease-acquired")
                         future = executor.submit(self.runtime.invoke_prepared, prepared)
-                        running[future] = _RunningTask(step, task, prepared, now, task_deadline)
+                        running[future] = _RunningTask(
+                            step, task, prepared, now, task_deadline,
+                            lease_id, owner_id, lease_expiry
+                        )
                         scheduled = True
                         if len(running) >= self.max_workers:
                             break
@@ -347,14 +407,15 @@ class WorkflowOrchestrator:
                     if timed_out and not future.done():
                         if future.cancel():
                             self.runtime.record_cancelled(item.task, "step timeout before worker began")
+                            record_lease_released(item, "cancelled_before_worker_start")
                             states[item.step.step_id] = "CANCELLED"
                         elif future.done():
                             # The worker completed during the timeout race. Preserve its real result.
                             finish_future(future, item)
                         else:
-                            self.runtime.record_recovery_required(
-                                item.task, "step timeout; worker thread may still be running; automatic replay withheld"
-                            )
+                            reason = "step timeout; worker thread may still be running; automatic replay withheld"
+                            record_lease_expired(item, reason)
+                            self.runtime.record_recovery_required(item.task, reason)
                             states[item.step.step_id] = "RECOVERY_REQUIRED"
                             detached_workers = True
                         del running[future]
