@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from typing import Callable
 import json
+import sqlite3
 from uuid import uuid4
 
 from .auth import IdentityVerifier, VerifiedPrincipal
@@ -57,10 +58,16 @@ class ApprovalStore:
         *,
         verifier: IdentityVerifier | None = None,
         clock: Callable[[], datetime] | None = None,
+        allowed_auth_methods: tuple[str, ...] = ("mfa", "webauthn", "oidc-mfa"),
     ):
         self._lock = new_lock()
         self.db = open_sqlite(database)
         self.verifier = verifier
+        if not isinstance(allowed_auth_methods, tuple) or not allowed_auth_methods or any(
+            not isinstance(value, str) or not value.strip() for value in allowed_auth_methods
+        ):
+            raise ValueError("allowed_auth_methods must be a non-empty tuple")
+        self.allowed_auth_methods = frozenset(allowed_auth_methods)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS approvals(
@@ -73,7 +80,7 @@ class ApprovalStore:
         CREATE TABLE IF NOT EXISTS approval_identities(
             approval_id TEXT PRIMARY KEY REFERENCES approvals(approval_id),
             issuer TEXT NOT NULL,subject TEXT NOT NULL,audience TEXT NOT NULL,
-            auth_method TEXT NOT NULL,assertion_id TEXT NOT NULL,
+            auth_method TEXT NOT NULL,assertion_id TEXT NOT NULL UNIQUE,
             authenticated_at_utc TEXT NOT NULL,assertion_expires_at_utc TEXT NOT NULL,
             scopes_json TEXT NOT NULL
         );
@@ -114,6 +121,8 @@ class ApprovalStore:
         principal: VerifiedPrincipal = self.verifier.verify(
             identity_token, required_scope=approval_scope(subject_id, action, scope)
         )
+        if principal.auth_method not in self.allowed_auth_methods:
+            raise PermissionError("approval requires a verified MFA or WebAuthn identity assertion")
         now_dt = _now_utc(self.clock)
         now = now_dt.isoformat().replace("+00:00", "Z")
         if expires_at_utc is not None:
@@ -132,9 +141,10 @@ class ApprovalStore:
             expires_at_utc=expires_at_utc,
             policy_version=policy_version,
         )
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            self.db.execute("""
+        try:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("""
                 INSERT INTO approvals
                     (approval_id,subject_id,action,scope,decision,approver,rationale,
                      created_at_utc,expires_at_utc,policy_version)
@@ -143,16 +153,20 @@ class ApprovalStore:
                 item.approval_id,item.subject_id,item.action,item.scope,item.decision,
                 item.approver,item.rationale,item.created_at_utc,item.expires_at_utc,item.policy_version
             ))
-            self.db.execute("""
-                INSERT INTO approval_identities
-                    (approval_id,issuer,subject,audience,auth_method,assertion_id,
-                     authenticated_at_utc,assertion_expires_at_utc,scopes_json)
-                VALUES(?,?,?,?,?,?,?,?,?)
-            """, (
-                item.approval_id,principal.issuer,principal.subject,principal.audience,
-                principal.auth_method,principal.assertion_id,principal.issued_at_utc,
-                principal.expires_at_utc,json.dumps(principal.scopes,separators=(",",":"))
-            ))
+                self.db.execute("""
+                    INSERT INTO approval_identities
+                        (approval_id,issuer,subject,audience,auth_method,assertion_id,
+                         authenticated_at_utc,assertion_expires_at_utc,scopes_json)
+                    VALUES(?,?,?,?,?,?,?,?,?)
+                """, (
+                    item.approval_id,principal.issuer,principal.subject,principal.audience,
+                    principal.auth_method,principal.assertion_id,principal.issued_at_utc,
+                    principal.expires_at_utc,json.dumps(principal.scopes,separators=(",",":"))
+                ))
+        except sqlite3.IntegrityError as exc:
+            if "approval_identities.assertion_id" in str(exc):
+                raise PermissionError("identity assertion has already been consumed") from exc
+            raise
         return item
 
     @serialized
