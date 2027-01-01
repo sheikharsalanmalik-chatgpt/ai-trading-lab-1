@@ -4,6 +4,8 @@ Governed by **Deterministic Independent Replay Contract v0.2 — Approved — 29
 
 ## Current status — 2 Jan 2027
 
+- Cohort identifier correction v1.0.1 is under validation: original v1.0 is preserved unchanged; the sole correction is `XPLUSUSDT` to `XPLUSDT` (Binance Spot XPL/USDT). This fixes the malformed identifier without changing the 27-asset intended membership. See `docs/stage5-cohort-correction-v1.0.1.md`.
+
 - Contract: approved.
 - Deterministic indicators, candle validation, family signal generation and family-aware execution primitives: implemented.
 - Binance Vision monthly/daily archive ingestion with SHA-256 verification and provenance manifests: implemented; full live cohort ingestion has not yet been run.

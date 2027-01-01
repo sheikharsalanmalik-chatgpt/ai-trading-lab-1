@@ -167,7 +167,8 @@ def split_contiguous_segments(candles: Sequence[Candle], interval_ms: int) -> li
     return segments
 
 
-FROZEN_COHORT = (
+# Immutable record of the originally encoded cohort. Do not edit this tuple.
+FROZEN_COHORT_V1_0 = (
     "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
     "ADAUSDT", "DOGEUSDT", "LINKUSDT", "LTCUSDT", "BCHUSDT",
     "AVAXUSDT", "TRXUSDT", "DOTUSDT", "UNIUSDT", "AAVEUSDT",
@@ -175,6 +176,15 @@ FROZEN_COHORT = (
     "CFXUSDT", "PUMPUSDT", "XPLUSUSDT", "ATUSDT", "MMTUSDT",
     "KAIAUSDT", "SEIUSDT",
 )
+
+# Versioned identifier correction only: XPLUSUSDT -> XPLUSDT (XPL/USDT).
+# The v1.0 tuple above remains intact for audit and rollback.
+FROZEN_COHORT_V1_0_1 = tuple(
+    "XPLUSDT" if symbol == "XPLUSUSDT" else symbol
+    for symbol in FROZEN_COHORT_V1_0
+)
+FROZEN_COHORT_VERSION = "1.0.1"
+FROZEN_COHORT = FROZEN_COHORT_V1_0_1
 
 
 @dataclass(frozen=True)

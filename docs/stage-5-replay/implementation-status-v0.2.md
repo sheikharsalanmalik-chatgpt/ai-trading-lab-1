@@ -5,6 +5,8 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 
 ## Delivered in repository
 
+- Cohort identifier correction v1.0.1: original v1.0 symbol tuple retained as `FROZEN_COHORT_V1_0`; active v1.0.1 differs only by `XPLUSUSDT` -> `XPLUSDT` (XPL/USDT). Regression tests prove the old tuple remains intact and exactly one identifier changes. This is an identifier repair, not a strategy-rule or intended asset-membership change. See `docs/stage5-cohort-correction-v1.0.1.md`.
+
 - Python package scaffold, version 0.2.0.
 - Completed-candle Binance kline parsing and OHLC, duplicate-timestamp and interval-gap validation.
 - SMA-seeded EMA, Wilder ATR(14), Wilder RSI(14), quote-volume RV (4 recent / preceding 16), BTC 4h trend regime and historical volatility-rank primitives.
@@ -21,7 +23,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 - Added a deterministic chronological walk-forward window planner for the approved 6-month development / 1-month validation / 1-month test schedule with monthly advancement. It creates half-open UTC calendar windows only; it does not tune or fit strategies. Integration with a full 12-month dataset and execution of the windows remain outstanding.
 - Added a manual GitHub Actions workflow with an explicit `cloud_processing_authorized=true` dispatch input. The workflow no longer uploads or retains replay reports/event ledgers as workflow artifacts. This is a fail-closed operator acknowledgement, not a legal determination that GitHub satisfies the Binance Vision processor conditions. Raw candles are not committed.
 - GitHub Actions component-test workflow. Latest verified hosted run: 63 tests passed (run 52820802262, 31 Dec 2026), including monthly-archive preference, walk-forward input validation and archive retrieval timestamp validation.
-- The frozen 27-symbol cohort is encoded in the ingestion module.
+- The versioned 27-symbol cohort is encoded in the ingestion module; v1.0 and v1.0.1 are both retained for audit/rollback.
 
 ## Not delivered / not yet validated
 
@@ -38,7 +40,7 @@ Authority: approved Notion contract v0.2 and immutable Five Crypto Strategy Fami
 
 ## Frozen scope and guardrails
 
-- Binance Spot, long-only, 27-symbol approved cohort.
+- Binance Spot, long-only, 27-symbol approved intended asset cohort; the active identifier revision is v1.0.1, with original v1.0 preserved.
 - OOS signal window: 2026-10-18 12:00 UTC inclusive to 2026-12-17 12:00 UTC exclusive.
 - Post-window candles may resolve exits only for signals generated inside the frozen OOS window.
 - Ten family/horizon variants: five frozen families x 24h and 14-day maximum holding horizons.
