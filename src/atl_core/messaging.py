@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 import json
 from typing import Iterable
-from .sqlite_support import new_lock, open_sqlite, serialized
+from .sqlite_support import new_lock, open_sqlite, record_schema_version, serialized
 
 from .contracts import HandoffEnvelope, canonical_json
 
@@ -142,6 +142,7 @@ class MessageBus:
             BEFORE DELETE ON bus_delivery_events BEGIN SELECT RAISE(ABORT,'delivery events are append-only'); END;
         """)
         self._db.commit()
+        record_schema_version(self._db, component="message_bus", version=1, description="fan-out delivery leases, retries and dead-letter queue")
 
     @staticmethod
     def _matches(record_types: tuple[str, ...], source_engines: tuple[str, ...],
