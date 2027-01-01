@@ -58,10 +58,17 @@ class RegistryStore:
     def source_permits(self,source_id:str,*,data_class:str,intended_use:str)->bool:
         try: record=self.get_source_record(source_id)["record"]
         except KeyError: return False
+        cost_status=record["cost_status"]
+        access_mode=record["access_mode"]
+        cost_permitted=(
+            cost_status in ("FREE","USAGE_LIMITED_FREE")
+            or (cost_status=="PAID" and record["cost_approved"] is True)
+        )
+        access_cost_consistent=access_mode!="PAID" or cost_status=="PAID"
         return (record["lifecycle_status"]=="ACTIVE" and record["permission_status"]=="PERMITTED"
-            and record["access_mode"]!="UNAVAILABLE" and data_class in record["data_classes"]
+            and access_mode!="UNAVAILABLE" and data_class in record["data_classes"]
             and intended_use in record["permitted_uses"]
-            and (record["cost_status"]!="PAID" or record["cost_approved"] is True))
+            and cost_permitted and access_cost_consistent)
     def add_evidence(self,evidence:QualityEvidence,*,intended_use:str,expected_content_hash:str|None=None)->str:
         if not evidence.evidence_id or not evidence.source_id: raise ValueError("evidence id and source id required")
         if not self.source_permits(evidence.source_id,data_class=evidence.data_class,intended_use=intended_use):
