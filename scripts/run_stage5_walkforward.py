@@ -229,7 +229,7 @@ def main() -> int:
             "fold_index": window.index,
             "replay_complete": replay.complete and pending == 0,
             "events_total": len(fold_events),
-            "test_events_total": sum(
+            "test_event_rows_across_variants": sum(
                 window.test_start_utc <= datetime.fromtimestamp(event.signal_time_ms / 1000, UTC).isoformat()
                 < window.test_end_utc_exclusive
                 for event in fold_events
