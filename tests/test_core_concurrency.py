@@ -1,9 +1,14 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import datetime, timezone
+import json
+import sqlite3
 
+from atl_core.auth import HMACIdentityVerifier
+from atl_core.governance import ApprovalStore
 from atl_core.messaging import MessageBus
 from atl_core.registry import AccessMode, CostStatus, PermissionStatus, SourceLifecycle, SourceRecord, SourceType
-from atl_core.workflow import IdempotencyConflict, WorkflowLedger, WorkflowStatus
+from atl_core.workflow import WorkflowLedger
 from atl_core.persistence import RegistryStore
 from atl_core.contracts import HandoffEnvelope
 
@@ -106,3 +111,60 @@ def test_only_one_worker_can_claim_a_delivery_across_connections(tmp_path):
     assert sorted(len(result) for result in results) == [0, 1]
     first.close()
     second.close()
+
+def test_component_schema_versions_are_tracked_and_immutable(tmp_path):
+    path = str(tmp_path / "all-stores.sqlite")
+    clock = lambda: NOW
+    verifier = HMACIdentityVerifier(
+        b"shared-test-secret-at-least-32-bytes",
+        issuer="test-idp", audience="test-lab", clock=clock,
+    )
+    stores = [
+        WorkflowLedger(path),
+        RegistryStore(path),
+        ApprovalStore(path, verifier=verifier, clock=clock),
+        MessageBus(path, clock=clock),
+    ]
+    try:
+        rows = stores[0]._db.execute(
+            "SELECT component,version FROM atl_schema_migrations ORDER BY component"
+        ).fetchall()
+        versions = {(row["component"], row["version"]) for row in rows}
+        assert versions == {
+            ("workflow_ledger", 1),
+            ("registry_store", 2),
+            ("approval_store", 2),
+            ("message_bus", 1),
+        }
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            stores[0]._db.execute(
+                "DELETE FROM atl_schema_migrations WHERE component='workflow_ledger'"
+            )
+    finally:
+        for store in stores:
+            store.close()
+
+
+def test_legacy_registry_current_row_is_backfilled_into_immutable_history(tmp_path):
+    path = str(tmp_path / "legacy-registry.sqlite")
+    record_json = json.dumps(asdict(source_record()), sort_keys=True, separators=(",", ":"))
+    legacy = sqlite3.connect(path)
+    legacy.execute("""
+        CREATE TABLE sources(
+            source_id TEXT PRIMARY KEY, record_json TEXT NOT NULL,
+            version INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    legacy.execute(
+        "INSERT INTO sources(source_id,record_json,version) VALUES(?,?,?)",
+        ("source-1", record_json, 7),
+    )
+    legacy.commit()
+    legacy.close()
+
+    migrated = RegistryStore(path)
+    version = migrated.get_source_version("source-1", 7)
+    assert version["change_note"] == "legacy_current_snapshot"
+    assert version["record"]["source_name"] == "Source"
+    assert migrated.get_source_record("source-1")["version"] == 7
+    migrated.close()
